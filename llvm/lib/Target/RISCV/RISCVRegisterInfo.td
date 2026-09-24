@@ -594,6 +594,30 @@ def GPRF16C : RISCVRegisterClass<[f16], 16, (add (sequence "X%u_H", 10, 15),
 }
 def GPRF16NoX0 : RISCVRegisterClass<[f16], 16, (sub GPRF16, X0_H)>;
 
+// Xpulpv packed vector register classes (v2i16 and v4i8 held in a GPR).
+// They hold exactly the GPR registers and must stay mutual sub-classes of GPR.
+// TableGen only relates such identical classes while they sort next to each
+// other (classes of equal spill size and member count sort by name), so the
+// names must sort between "GPR" and "GPRF32" (formerly PulpV2/PulpV4).
+// Bridge until the classes are replaced by upstream's GPR-held packed types.
+def GPRAV2 : RegisterClass<"RISCV", [v2i16], 32, (add
+    (sequence "X%u", 10, 17),
+    (sequence "X%u", 5, 7),
+    (sequence "X%u", 28, 31),
+    (sequence "X%u", 8, 9),
+    (sequence "X%u", 18, 27),
+    (sequence "X%u", 0, 4)
+  )>;
+
+def GPRAV4 : RegisterClass<"RISCV", [v4i8], 32, (add
+    (sequence "X%u", 10, 17),
+    (sequence "X%u", 5, 7),
+    (sequence "X%u", 28, 31),
+    (sequence "X%u", 8, 9),
+    (sequence "X%u", 18, 27),
+    (sequence "X%u", 0, 4)
+  )>;
+
 def GPRF32 : RISCVRegisterClass<[f32], 32, (add (sequence "X%u_W", 10, 17),
                                                 (sequence "X%u_W", 5, 7),
                                                 (sequence "X%u_W", 28, 31),
