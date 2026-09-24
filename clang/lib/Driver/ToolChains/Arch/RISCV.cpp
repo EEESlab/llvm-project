@@ -139,7 +139,10 @@ void riscv::getRISCVTargetFeatures(const Driver &D, const llvm::Triple &Triple,
   // If -mstrict-align, -mno-strict-align, -mscalar-strict-align, or
   // -mno-scalar-strict-align is passed, use it. Otherwise, the
   // unaligned-scalar-mem is enabled if the CPU supports it or the target is
-  // Android.
+  // Android, or -march has the GAP9 extension (xgap9): GAP9 does single
+  // misaligned lw/sw/lh/sh correctly on the FC and the cluster (B158). This is
+  // done here, not as a feature xgap9 implies, so that -mstrict-align turns
+  // off unaligned-scalar-mem without also turning off xgap9 in the back end.
   if (const Arg *A = Args.getLastArg(
           options::OPT_mno_strict_align, options::OPT_mscalar_strict_align,
           options::OPT_mstrict_align, options::OPT_mno_scalar_strict_align)) {
@@ -149,7 +152,8 @@ void riscv::getRISCVTargetFeatures(const Driver &D, const llvm::Triple &Triple,
     } else {
       Features.push_back("-unaligned-scalar-mem");
     }
-  } else if (CPUFastScalarUnaligned || Triple.isAndroid()) {
+  } else if (CPUFastScalarUnaligned || Triple.isAndroid() ||
+             llvm::is_contained(Features, "+xgap")) {
     Features.push_back("+unaligned-scalar-mem");
   }
 
@@ -209,6 +213,21 @@ void riscv::getRISCVTargetFeatures(const Driver &D, const llvm::Triple &Triple,
   // which may override the defaults.
   handleTargetFeaturesGroup(D, Triple, Args, Features,
                             options::OPT_m_riscv_Features_Group);
+
+  // GCC Compatibility: -mno-fdiv
+  if (Args.hasArg(options::OPT_mno_fdiv)) {
+    // Args is const, and we can't prevent handleTargetFeaturesGroup to
+    // mess up with our own awkwardly spelled "-mno-fdiv" that gets
+    // interpreted as "negate fdiv feature", with a "-fdiv" being passed
+    // down.
+    Features.erase(std::remove_if(Features.begin(), Features.end(),
+                                  [](StringRef feat) {
+                                    return feat == "+fdiv" ||
+                                           feat == "-fdiv";
+                                  }),
+                   Features.end());
+    Features.push_back("+nofdiv");
+  }
 }
 
 StringRef riscv::getRISCVABI(const ArgList &Args, const llvm::Triple &Triple) {

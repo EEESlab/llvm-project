@@ -25,6 +25,9 @@ namespace targets {
 
 // RISC-V Target
 class RISCVTargetInfo : public TargetInfo {
+  // Initialized via features.
+  unsigned HasNoFdiv : 1;
+  
 protected:
   std::string ABI, CPU;
   std::unique_ptr<llvm::RISCVISAInfo> ISAInfo;
@@ -34,7 +37,7 @@ private:
   bool HasExperimental = false;
 
 public:
-  RISCVTargetInfo(const llvm::Triple &Triple, const TargetOptions &)
+  RISCVTargetInfo(const llvm::Triple &Triple, const TargetOptions & Opts)
       : TargetInfo(Triple) {
     BFloat16Width = 16;
     BFloat16Align = 16;
@@ -49,6 +52,7 @@ public:
     MCountName = "_mcount";
     HasFloat16 = true;
     HasStrictFP = true;
+    HasNoFdiv = llvm::is_contained(Opts.FeaturesAsWritten, "+nofdiv");
   }
 
   bool setCPU(const std::string &Name) override {
@@ -106,6 +110,21 @@ public:
 
   bool handleTargetFeatures(std::vector<std::string> &Features,
                             DiagnosticsEngine &Diags) override;
+
+  // PULP: GAP9 GCC (newlib) defines [u]int32_t and [u]int_least32_t as
+  // [unsigned] long but [u]int_fast32_t as [unsigned] int. Int32Type is set
+  // to SignedLong for xgap9 in handleTargetFeatures; least follows it and fast
+  // keeps the default type. Same mechanism as AVR's [u]int16_t (AVR.h).
+  IntType getLeastIntTypeByWidth(unsigned BitWidth,
+                                 bool IsSigned) const override {
+    return BitWidth == 32 ? (IsSigned ? getInt32Type() : getUInt32Type())
+                          : TargetInfo::getLeastIntTypeByWidth(BitWidth,
+                                                               IsSigned);
+  }
+  IntType getFastIntTypeByWidth(unsigned BitWidth,
+                                bool IsSigned) const override {
+    return TargetInfo::getLeastIntTypeByWidth(BitWidth, IsSigned);
+  }
 
   bool hasBitIntType() const override { return true; }
 

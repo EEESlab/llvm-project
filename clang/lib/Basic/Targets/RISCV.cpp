@@ -185,6 +185,40 @@ void RISCVTargetInfo::getTargetDefines(const LangOptions &Opts,
                         Twine(getVersionValue(ExtInfo.Major, ExtInfo.Minor)));
   }
 
+  // PULP: the GAP/PULP GCC toolchain predefines these whenever it targets a
+  // PULP core (-march=...xgap8/xgap9/xgap10). SDK headers test them to pick
+  // the PULP builtins over portable C. Limited to Xpulpv so that plain RISC-V
+  // keeps upstream's macro set (upstream clang defines neither __riscv__ nor
+  // _riscv).
+  if (ISAInfo->hasExtension("xpulpv")) {
+    Builder.defineMacro("__pulp__");
+    Builder.defineMacro("__pulp");
+    Builder.defineMacro("_pulp");
+    Builder.defineMacro("__riscv__");
+    Builder.defineMacro("_riscv");
+  }
+  // GAP9 GCC defines the chip macro for -march=...xgap9 (and -mchip=gap9).
+  // "xgap9" parses as extension "xgap", version 9.0 (see RISCVFeatures.td).
+  if (ISAInfo->hasExtension("xgap"))
+    Builder.defineMacro("__gap9__");
+  // GAP9 GCC predeclares the half-precision type names float16 (IEEE
+  // binary16) and float16alt (bfloat16) in every translation unit; the SDK
+  // uses them as plain type names and builds v2h/v2ah on them (autotiler
+  // Emulation/Gap.h, on its __gap9__ path). Map them onto the standard clang
+  // types that have the same layout: _Float16 (native through Zhinx) and
+  // __bf16 (see HasFullBFloat16 below). A macro, not a predeclared typedef:
+  // the target can only add macros here, and the SDK never uses the names as
+  // identifiers or tests them with #ifdef. Only in the PULP half-precision
+  // configuration (the GAP9 extensions xpulpf16alt/xpulpfvec, implied by
+  // xgap9), so that plain Zhinx users do not see a macro named float16.
+  if (ISAInfo->hasExtension("xpulpf16alt") ||
+      ISAInfo->hasExtension("xpulpfvec")) {
+    if (ISAInfo->hasExtension("zhinx"))
+      Builder.defineMacro("float16", "_Float16");
+    if (ISAInfo->hasExtension("xpulpf16alt"))
+      Builder.defineMacro("float16alt", "__bf16");
+  }
+
   if (ISAInfo->hasExtension("zmmul"))
     Builder.defineMacro("__riscv_mul");
 
@@ -207,6 +241,9 @@ void RISCVTargetInfo::getTargetDefines(const LangOptions &Opts,
 
   if (FLen) {
     Builder.defineMacro("__riscv_flen", Twine(FLen));
+  }
+
+  if (FLen && !HasNoFdiv) {
     Builder.defineMacro("__riscv_fdiv");
     Builder.defineMacro("__riscv_fsqrt");
   }
@@ -438,6 +475,21 @@ bool RISCVTargetInfo::handleTargetFeatures(std::vector<std::string> &Features,
   // in float with one rounding at the end (excess precision).
   if (ISAInfo->hasExtension("xcvbf"))
     HasFullBFloat16 = true;
+
+  // PULP: GAP9 float16alt (bfloat16) arithmetic rounds to bfloat16 after
+  // every operation (GCC emits one fadd.ah/fmul.ah per C operator). Without
+  // this, clang keeps __bf16 intermediates in float (excess precision) and
+  // rounds once per expression, which gives different results. Same switch
+  // as X86 (avx10.2) and ARM (bf16) use for targets with bfloat16 arithmetic.
+  if (ISAInfo->hasExtension("xpulpf16alt"))
+    HasFullBFloat16 = true;
+
+  // PULP: match GAP9 GCC (newlib), which defines [u]int32_t as [unsigned]
+  // long (__INT32_TYPE__ long int). Only the stdint.h typedefs change; long
+  // and int keep their 32-bit size and alignment (owner decision B65).
+  // "xgap9" parses as extension "xgap", version 9.0.
+  if (ISAInfo->hasExtension("xgap") && getLongWidth() == 32)
+    Int32Type = SignedLong;
 
   FastScalarUnalignedAccess =
       llvm::is_contained(Features, "+unaligned-scalar-mem");
