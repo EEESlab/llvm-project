@@ -147,7 +147,9 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
   if (Subtarget.hasStdExtZhinxmin())
     addRegisterClass(MVT::f16, &RISCV::GPRF16RegClass);
   // CORE-V XCVbf: bfloat16 in the low half of a GPR, like Zhinx's f16.
-  if (Subtarget.hasVendorXCVbf())
+  // CORE-V XCVbf and GAP9 Xpulpf16alt (float16alt): bfloat16 in the low half
+  // of a GPR, like Zhinx's f16.
+  if (Subtarget.hasVendorXCVbf() || Subtarget.hasVendorXpulpf16alt())
     addRegisterClass(MVT::bf16, &RISCV::GPRBF16RegClass);
   if (Subtarget.hasStdExtZfinx())
     addRegisterClass(MVT::f32, &RISCV::GPRF32RegClass);
@@ -156,6 +158,11 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
       addRegisterClass(MVT::f64, &RISCV::GPRRegClass);
     else
       addRegisterClass(MVT::f64, &RISCV::GPRPairRegClass);
+  }
+
+  if (Subtarget.hasPULPExtV2()) {
+    addRegisterClass(MVT::v2i16, &RISCV::GPRAV2RegClass);
+    addRegisterClass(MVT::v4i8, &RISCV::GPRAV4RegClass);
   }
 
   static const MVT::SimpleValueType BoolVecVTs[] = {
@@ -919,6 +926,61 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
       setOperationAction(ISD::FPOWI, MVT::i32, Custom);
   }
 
+  // GAP9 Xpulpf16alt (float16alt = bfloat16 in a GPR, task 20/F053). Set up
+  // like f16 with Zhinx above, minus what the .ah instructions cannot do:
+  // they always round to nearest-even and have no rounding-mode field, so
+  // the ops that need a static rounding mode (lround, ceil/floor/trunc/round,
+  // quiet strict compares) are computed on f32, which is exact for them.
+  // fneg/fabs/fcopysign are Legal and select fsgnjn/fsgnjx/fsgnj.ah, which
+  // only move the sign bit (NaN payloads, signalling ones included, are
+  // kept), as GAP9 GCC's fneg.ah/fabs.ah; they never go through f32.
+  if (Subtarget.hasVendorXpulpf16alt()) {
+    setOperationAction({ISD::FMINNUM, ISD::FMAXNUM, ISD::FMINIMUMNUM,
+                        ISD::FMAXIMUMNUM, ISD::FCANONICALIZE, ISD::STRICT_FADD,
+                        ISD::STRICT_FSUB, ISD::STRICT_FMUL, ISD::STRICT_FDIV,
+                        ISD::STRICT_FSQRT, ISD::STRICT_FMA},
+                       MVT::bf16, Legal);
+    setOperationAction({ISD::LROUND, ISD::LLROUND, ISD::LRINT, ISD::LLRINT,
+                        ISD::STRICT_LROUND, ISD::STRICT_LLROUND,
+                        ISD::STRICT_LRINT, ISD::STRICT_LLRINT},
+                       MVT::bf16, Custom);
+    setOperationAction({ISD::STRICT_FSETCC, ISD::STRICT_FSETCCS}, MVT::bf16,
+                       Promote);
+    setOperationAction(FPRndMode, MVT::bf16, Promote);
+    setOperationAction({ISD::FNEARBYINT, ISD::FMAXIMUM, ISD::FMINIMUM},
+                       MVT::bf16, Promote);
+    setOperationAction({ISD::FREM, ISD::FPOW, ISD::FPOWI, ISD::FCOS,
+                        ISD::FSIN, ISD::FSINCOS, ISD::FEXP, ISD::FEXP2,
+                        ISD::FEXP10, ISD::FLOG, ISD::FLOG2, ISD::FLOG10,
+                        ISD::FLDEXP, ISD::FFREXP, ISD::FTAN, ISD::FACOS,
+                        ISD::FASIN, ISD::FATAN, ISD::FCOSH, ISD::FSINH,
+                        ISD::FTANH, ISD::FATAN2, ISD::FCBRT},
+                       MVT::bf16, Promote);
+    setOperationAction({ISD::STRICT_FCEIL, ISD::STRICT_FFLOOR,
+                        ISD::STRICT_FNEARBYINT, ISD::STRICT_FRINT,
+                        ISD::STRICT_FROUND, ISD::STRICT_FROUNDEVEN,
+                        ISD::STRICT_FTRUNC, ISD::STRICT_FLDEXP},
+                       MVT::bf16, Promote);
+    setCondCodeAction(FPCCToExpand, MVT::bf16, Expand);
+    setOperationAction(ISD::SELECT_CC, MVT::bf16, Expand);
+    setOperationAction(ISD::SELECT, MVT::bf16, Custom);
+    setOperationAction(ISD::BR_CC, MVT::bf16, Expand);
+    setOperationAction(ISD::BITCAST, MVT::i16, Custom);
+    setOperationAction(ISD::STRICT_FP_ROUND, MVT::bf16, Legal);
+    setOperationAction(ISD::STRICT_FP_EXTEND, MVT::f32, Legal);
+    // There is no i64 <-> bfloat16 libcall: i64 -> bf16 goes through f32 (as
+    // LLVM does for a soft-promoted bf16), bf16 -> i64 is extended to f32 by
+    // the type legalizer. GAP9 GCC calls __floatdiohf / __fixohfdi, which
+    // GAP9's libgcc does not have.
+    if (!Subtarget.is64Bit())
+      setOperationAction({ISD::SINT_TO_FP, ISD::UINT_TO_FP,
+                          ISD::STRICT_SINT_TO_FP, ISD::STRICT_UINT_TO_FP},
+                         MVT::i64, Custom);
+    // double -> bfloat16: GAP9 libgcc's name for __truncdfbf2 (GAP9 GCC
+    // calls it too) is set in RISCVSubtarget::initLibcallLoweringInfo.
+    // bf16 -> double is fcvt.s.ah + __extendsfdf2 (exact).
+  }
+
   if (Subtarget.hasStdExtFOrZfinx()) {
     setOperationAction(FPLegalNodeTypes, MVT::f32, Legal);
     setOperationAction(FPRndMode, MVT::f32,
@@ -1054,11 +1116,83 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
   setOperationAction(ISD::INTRINSIC_WO_CHAIN, MVT::Other, Custom);
   if (Subtarget.is64Bit())
     setOperationAction(ISD::INTRINSIC_WO_CHAIN, MVT::i32, Custom);
+  // GAP9 bfloat16 builtins (lowerPULPFP16Intrinsic) return i16, which is
+  // type-legalized through ReplaceNodeResults.
+  if (Subtarget.hasVendorXpulpf16alt())
+    setOperationAction(ISD::INTRINSIC_WO_CHAIN, MVT::i16, Custom);
 
   if (Subtarget.hasVendorXMIPSCBOP())
     setOperationAction(ISD::PREFETCH, MVT::Other, Custom);
   else
     setOperationAction(ISD::PREFETCH, MVT::Other, Legal);
+
+  if (Subtarget.hasPULPExtV2()) {
+    for (auto VT : {XLenVT.SimpleTy, MVT::v2i16, MVT::v4i8}){
+      setOperationAction(ISD::ABS, VT, Legal);
+      setOperationAction(ISD::SMIN, VT, Legal);
+      setOperationAction(ISD::UMIN, VT, Legal);
+      setOperationAction(ISD::SMAX, VT, Legal);
+      setOperationAction(ISD::UMAX, VT, Legal);
+
+    }
+    setOperationAction(ISD::SIGN_EXTEND_INREG, MVT::i8, Legal);
+    setOperationAction(ISD::SIGN_EXTEND_INREG, MVT::i16, Legal);
+    setOperationAction(ISD::CTLZ_ZERO_POISON, XLenVT, Legal);
+    setOperationAction(ISD::CTTZ, XLenVT, Legal);
+    setOperationAction(ISD::CTPOP, XLenVT, Legal);
+    setOperationAction(ISD::ROTR, XLenVT, Legal);
+    setOperationAction(ISD::INTRINSIC_W_CHAIN, MVT::i1, Custom);
+    // __builtin_pulp_trunch/truncb (20/F037) return short/char: their i16/i8
+    // intrinsic results are legalized in ReplaceNodeResults.
+    setOperationAction(ISD::INTRINSIC_WO_CHAIN, {MVT::i8, MVT::i16}, Custom);
+
+
+    for (auto VT : {MVT::v2i16, MVT::v4i8}){
+      setOperationAction(ISD::SPLAT_VECTOR, VT, Legal);
+      setOperationAction(ISD::VECREDUCE_ADD, VT, Legal);
+      setOperationPromotedToType(ISD::LOAD, VT, MVT::i32);
+      setOperationPromotedToType(ISD::STORE, VT, MVT::i32);
+      // A scalar-condition select of a packed vector is a select of the GPR
+      // that holds it: bitcast to i32 and use the XLenVT select lowering
+      // (lowerSELECT -> RISCVISD::SELECT_CC -> Select_GPR_Using_CC_GPR).
+      // SELECT_CC is expanded to SETCC + SELECT, as upstream does for XLenVT.
+      setOperationPromotedToType(ISD::SELECT, VT, MVT::i32);
+      setOperationAction(ISD::SELECT_CC, VT, Expand);
+      setOperationAction(ISD::VSELECT, VT, Expand);
+      setOperationAction(ISD::MUL, VT, Expand);
+      setOperationAction(ISD::SDIV, VT, Expand);
+      setOperationAction(ISD::UDIV, VT, Expand);
+      setOperationAction(ISD::SREM, VT, Expand);
+      setOperationAction(ISD::UREM, VT, Expand);
+      setOperationAction(ISD::ROTR, VT, Expand);
+      setOperationAction(ISD::ROTL, VT, Expand);
+      setOperationAction(ISD::BSWAP, VT, Expand);
+      setOperationAction(ISD::CTTZ, VT, Expand);
+      setOperationAction(ISD::CTLZ, VT, Expand);
+      setOperationAction(ISD::CTPOP, VT, Expand);
+      setOperationAction(ISD::SDIVREM, VT, Expand);
+      setOperationAction(ISD::UDIVREM, VT, Expand);
+      setOperationAction(ISD::SMUL_LOHI, VT, Expand);
+      setOperationAction(ISD::UMUL_LOHI, VT, Expand);
+      // No packed multiply-high either. Without this the generic default
+      // (Legal) lets DAGCombiner's BuildSDIV/BuildUDIV turn a vector div/rem
+      // by a constant into MULHS/MULHU, which no pattern selects ("Cannot
+      // select: v2i16 = mulhs"). Expand makes it keep the SDIV/UDIV, which is
+      // unrolled into scalar divisions by a constant.
+      setOperationAction({ISD::MULHS, ISD::MULHU}, VT, Expand);
+    }
+
+    setLoadExtAction(ISD::EXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
+    setLoadExtAction(ISD::SEXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
+    setLoadExtAction(ISD::ZEXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
+
+    setTruncStoreAction(MVT::v2i16, MVT::v2i8, Expand);
+
+    setTargetDAGCombine(ISD::BR);
+
+    setBooleanVectorContents(ZeroOrNegativeOneBooleanContent);
+  }
+
 
   if (Subtarget.hasStdExtZalrsc()) {
     setMaxAtomicSizeInBitsSupported(Subtarget.getXLen());
@@ -1073,6 +1207,37 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
   }
 
   setOperationAction(ISD::ATOMIC_FENCE, MVT::Other, Custom);
+
+  // If this is PULP with PULPv2 extensions, then we support post-incrementing
+  // load/stores for 8-bit, 16-bit, and 32-bit values.
+  if (Subtarget.hasPULPExtV2()) {
+    setIndexedLoadAction(ISD::POST_INC, MVT::i8, Legal);
+    setIndexedLoadAction(ISD::POST_INC, MVT::i16, Legal);
+    setIndexedLoadAction(ISD::POST_INC, MVT::i32, Legal);
+    setIndexedLoadAction(ISD::POST_INC, MVT::v2i16, Legal);
+    setIndexedLoadAction(ISD::POST_INC, MVT::v4i8, Legal);
+    setIndexedStoreAction(ISD::POST_INC, MVT::i8, Legal);
+    setIndexedStoreAction(ISD::POST_INC, MVT::i16, Legal);
+    setIndexedStoreAction(ISD::POST_INC, MVT::i32, Legal);
+    setIndexedStoreAction(ISD::POST_INC, MVT::v2i16, Legal);
+    setIndexedStoreAction(ISD::POST_INC, MVT::v4i8, Legal);
+    // With Zfinx an f32 lives in a 32-bit GPR (register class GPRF32), so
+    // p.lw can load it with post-increment, as GAP9 GCC does. Without Zfinx
+    // floats live in F registers, which p.lw cannot write. f32 post-increment
+    // stores (p.sw) are not enabled: the PULP hardware-loop pass does not
+    // accept a p.sw as the loop's induction update, so a loop whose pointer is
+    // advanced by the store loses its hardware loop and gets slower.
+    if (Subtarget.hasStdExtZfinx())
+      setIndexedLoadAction(ISD::POST_INC, MVT::f32, Legal);
+    // float16alt lives in a GPR too: p.lhu with post-increment, as GAP9 GCC.
+    // Stores stay unindexed for the same hardware-loop reason as f32.
+    if (Subtarget.hasVendorXpulpf16alt())
+      setIndexedLoadAction(ISD::POST_INC, MVT::bf16, Legal);
+    // float16 with Zhinx lives in a GPR as well (GPRF16): p.lhu with
+    // post-increment, as GAP9 GCC. Stores stay unindexed, as for f32/bf16.
+    if (Subtarget.hasStdExtZhinxmin())
+      setIndexedLoadAction(ISD::POST_INC, MVT::f16, Legal);
+  }
 
   setBooleanContents(ZeroOrOneBooleanContent);
 
@@ -2091,6 +2256,22 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     setOperationAction(ISD::STORE, MVT::bf16, Custom);
   }
 
+  if (Subtarget.hasNoFdiv()) {
+    assert(Subtarget.hasStdExtF() && "+nofdiv implies +f");
+    setOperationAction(ISD::FDIV, MVT::f32, LibCall);
+    setOperationAction(ISD::STRICT_FDIV, MVT::f32, LibCall);
+    setOperationAction(ISD::FSQRT, MVT::f32, LibCall);
+    setOperationAction(ISD::STRICT_FSQRT, MVT::f32, LibCall);
+  }
+
+  if (Subtarget.hasNoFdiv() && Subtarget.hasStdExtD()) {
+    setOperationAction(ISD::FDIV, MVT::f64, LibCall);
+    setOperationAction(ISD::STRICT_FDIV, MVT::f64, LibCall);
+    setOperationAction(ISD::FSQRT, MVT::f64, LibCall);
+    setOperationAction(ISD::STRICT_FSQRT, MVT::f64, LibCall);
+  }
+
+
   // Function alignments.
   const Align FunctionAlignment(Subtarget.hasStdExtZca() ? 2 : 4);
   setMinFunctionAlignment(FunctionAlignment);
@@ -2912,7 +3093,8 @@ bool RISCVTargetLowering::isFPImmLegal(const APFloat &Imm, EVT VT,
   else if (VT == MVT::f64)
     IsLegalVT = Subtarget.hasStdExtDOrZdinx();
   else if (VT == MVT::bf16)
-    IsLegalVT = Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXCVbf();
+    IsLegalVT = Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXCVbf() ||
+                Subtarget.hasVendorXpulpf16alt();
 
   if (!IsLegalVT)
     return false;
@@ -3447,10 +3629,22 @@ static MVT getContainerForFixedLengthVector(MVT VT,
           useRVVForFixedLengthVectorVT(VT, Subtarget)) &&
          "Expected legal fixed length vector!");
 
+  MVT EltVT = VT.getVectorElementType();
+
+  if (Subtarget.hasPULPExtV2()) {
+    switch (EltVT.SimpleTy) {
+    default:
+      llvm_unreachable("unexpected element type for PULP SIMD vectors");
+    case MVT::i8:
+      return MVT::v4i8;
+    case MVT::i16:
+      return MVT::v2i16;
+    }
+  }
+
   unsigned MinVLen = Subtarget.getRealMinVLen();
   unsigned MaxELen = Subtarget.getELen();
 
-  MVT EltVT = VT.getVectorElementType();
   switch (EltVT.SimpleTy) {
   default:
     llvm_unreachable("unexpected element type for RVV container");
@@ -3661,6 +3855,12 @@ static SDValue lowerINT_TO_FP(SDValue Op, SelectionDAG &DAG,
       !Op->isStrictFPOpcode() && Op.getOperand(0).getValueType() == MVT::i32 &&
       !Subtarget.is64Bit())
     return Op;
+  // GAP9 Xpulpf16alt converts a legal integer directly too (fcvt.ah.w[u]).
+  if (Op.getValueType() == MVT::bf16 && Subtarget.hasVendorXpulpf16alt() &&
+      Op.getOperand(Op->isStrictFPOpcode() ? 1 : 0)
+          .getValueType()
+          .bitsLE(Subtarget.getXLenVT()))
+    return Op;
   if ((Op.getValueType() == MVT::f16 && !Subtarget.hasStdExtZfhOrZhinx()) ||
       Op.getValueType() == MVT::bf16) {
     bool IsStrict = Op->isStrictFPOpcode();
@@ -3803,9 +4003,13 @@ static SDValue lowerFP_TO_INT(SDValue Op, SelectionDAG &DAG,
   SDValue SrcVal = Op.getOperand(IsStrict ? 1 : 0);
 
   // f16 conversions are promoted to f32 when Zfh/Zhinx is not enabled.
-  // bf16 conversions are always promoted to f32.
+  // bf16 conversions are promoted to f32, except with Xpulpf16alt: GAP9 GCC
+  // converts float16alt to int with fcvt.w[u].ah, which rounds to nearest
+  // (the .ah ops have no rounding-mode field), not toward zero; owner
+  // decision D6 (Q1) is to match GCC.
   if ((SrcVal.getValueType() == MVT::f16 && !Subtarget.hasStdExtZfhOrZhinx()) ||
-      SrcVal.getValueType() == MVT::bf16) {
+      (SrcVal.getValueType() == MVT::bf16 &&
+       !Subtarget.hasVendorXpulpf16alt())) {
     SDLoc DL(Op);
     if (IsStrict) {
       SDValue Ext =
@@ -8201,7 +8405,8 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
     return V;
   // XCVbf on RV32: i64 -> bf16 through f32. Any other i64 -> FP conversion
   // keeps its default expansion (libcall).
-  if (Subtarget.hasVendorXCVbf() && !Subtarget.is64Bit() &&
+  if ((Subtarget.hasVendorXCVbf() || Subtarget.hasVendorXpulpf16alt()) &&
+      !Subtarget.is64Bit() &&
       (Op.getOpcode() == ISD::SINT_TO_FP ||
        Op.getOpcode() == ISD::UINT_TO_FP) &&
       Op.getOperand(0).getValueType() == MVT::i64) {
@@ -8282,7 +8487,8 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
     if (Op0VT == MVT::i16 &&
         ((VT == MVT::f16 && Subtarget.hasStdExtZfhminOrZhinxmin()) ||
          (VT == MVT::bf16 &&
-          (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXCVbf())))) {
+          (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXCVbf() ||
+                              Subtarget.hasVendorXpulpf16alt())))) {
       SDValue NewOp0 = DAG.getNode(ISD::ANY_EXTEND, DL, XLenVT, Op0);
       return DAG.getNode(RISCVISD::FMV_H_X, DL, VT, NewOp0);
     }
@@ -12126,15 +12332,279 @@ static inline bool isValidEGW(int EGS, EVT VT,
          EGS * VT.getScalarSizeInBits();
 }
 
+// PULP (20/F043): llvm.riscv.pulp.<op>.deferred is emitted by clang for a
+// mul/mac N/RN or clip/clipu builtin whose immediate arguments are not integer
+// constant expressions. GAP9 GCC checks those arguments after optimisation,
+// with these rules: normalisation N <= 31; for the RN forms 1 <= N <= 31 and
+// rounding == 2^(N-1); clip bounds -2^(N-1) and 2^(N-1)-1 (clipu: 0 and
+// 2^(N-1)-1) with 1 <= N <= 30 (the same rules clang/lib/Sema/SemaRISCV.cpp
+// applies to constant expressions). If the operands are now constants that
+// pass, this becomes the ImmArg intrinsic llvm.riscv.pulp.<op>, selected by
+// the existing patterns; otherwise it reports an error, like GCC.
+static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
+                                             unsigned IntNo, MVT XLenVT) {
+  enum { Norm, NormRound, Clip, ClipU } Kind;
+  unsigned ImmID;
+  switch (IntNo) {
+  default:
+    return SDValue();
+#define PULP_DEFERRED(NAME, KIND)                                              \
+  case Intrinsic::riscv_pulp_##NAME##_deferred:                                \
+    ImmID = Intrinsic::riscv_pulp_##NAME;                                      \
+    Kind = KIND;                                                               \
+    break;
+    PULP_DEFERRED(clip, Clip)
+    PULP_DEFERRED(clipu, ClipU)
+    PULP_DEFERRED(mulsN, Norm)
+    PULP_DEFERRED(muluN, Norm)
+    PULP_DEFERRED(mulhhsN, Norm)
+    PULP_DEFERRED(mulhhuN, Norm)
+    PULP_DEFERRED(mulsRN, NormRound)
+    PULP_DEFERRED(muluRN, NormRound)
+    PULP_DEFERRED(mulhhsRN, NormRound)
+    PULP_DEFERRED(mulhhuRN, NormRound)
+    PULP_DEFERRED(macsN, Norm)
+    PULP_DEFERRED(macuN, Norm)
+    PULP_DEFERRED(machhsN, Norm)
+    PULP_DEFERRED(machhuN, Norm)
+    PULP_DEFERRED(macsRN, NormRound)
+    PULP_DEFERRED(macuRN, NormRound)
+    PULP_DEFERRED(machhsRN, NormRound)
+    PULP_DEFERRED(machhuRN, NormRound)
+#undef PULP_DEFERRED
+  }
+  SDLoc DL(Op);
+  EVT VT = Op.getValueType();
+  // Operand 0 is the intrinsic ID; the immediates are the trailing operands.
+  unsigned NumOps = Op.getNumOperands();
+  unsigned FirstImm = (Kind == Clip || Kind == ClipU) ? 2
+                      : Kind == NormRound             ? NumOps - 2
+                                                      : NumOps - 1;
+  std::string Builtin =
+      ("__builtin_pulp_" +
+       Intrinsic::getBaseName(ImmID).drop_front(strlen("llvm.riscv.pulp.")))
+          .str();
+  auto Fail = [&](const Twine &Msg) {
+    std::string Text = Msg.str();
+    DAG.getContext()->diagnose(DiagnosticInfoUnsupported(
+        DAG.getMachineFunction().getFunction(), Text, DL.getDebugLoc()));
+    return DAG.getUNDEF(VT);
+  };
+  for (unsigned I = FirstImm; I != NumOps; ++I)
+    if (!isa<ConstantSDNode>(Op.getOperand(I)))
+      return Fail("argument " + Twine(I) + " to '" + Builtin +
+                  "' must be a constant integer (it is not constant after "
+                  "optimization)");
+  auto Imm = [&](unsigned I) { return Op.getConstantOperandAPInt(I); };
+  if (Kind == Norm || Kind == NormRound) {
+    uint64_t N = Imm(FirstImm).getZExtValue();
+    if (Kind == Norm && N > 31)
+      return Fail("normalization argument to '" + Builtin +
+                  "' must be in range [0, 31] (got " + Twine(N) + ")");
+    if (Kind == NormRound) {
+      uint64_t R = Imm(FirstImm + 1).getZExtValue();
+      if (N < 1 || N > 31 || R != (UINT64_C(1) << (N - 1)))
+        return Fail("arguments to '" + Builtin +
+                    "' must be a normalization N in range [1, 31] and a "
+                    "rounding value 2^(N-1) (got " +
+                    Twine(N) + " and " + Twine(R) + ")");
+    }
+  } else {
+    int64_t L = Imm(FirstImm).getSExtValue();
+    int64_t H = Imm(FirstImm + 1).getSExtValue();
+    if (!(H >= 0 && H <= (INT64_C(1) << 29) - 1 && isPowerOf2_64(H + 1) &&
+          L == (Kind == Clip ? -(H + 1) : 0)))
+      return Fail("bounds of '" + Builtin + "' must be " +
+                  (Kind == Clip ? "-2^(N-1)" : "0") +
+                  " and 2^(N-1)-1 with 1 <= N <= 30 (got " + Twine(L) +
+                  " and " + Twine(H) + ")");
+  }
+  SmallVector<SDValue, 6> Ops;
+  Ops.push_back(DAG.getTargetConstant(ImmID, DL, XLenVT));
+  for (unsigned I = 1; I != NumOps; ++I) {
+    SDValue V = Op.getOperand(I);
+    if (I >= FirstImm)
+      V = DAG.getTargetConstant(Imm(I), DL, V.getValueType());
+    Ops.push_back(V);
+  }
+  return DAG.getNode(ISD::INTRINSIC_WO_CHAIN, DL, VT, Ops);
+}
+
+// GAP9 half-precision builtins (__builtin_pulp_f16max, ..., task 20/F042).
+// Each is one GAP9 instruction: fmax/fmin (.h, .ah, vfmax/vfmin) are IEEE
+// 754-2019 maximumNumber/minimumNumber, fsqrt is fsqrt, vfcvt.ah.h/vfcvt.h.ah
+// convert each lane with one rounding. max/min use RISCVISD::FMAX/FMIN (the
+// fmax/fmin instruction), not the generic fmaximumnum/fminimumnum: the DAG
+// combiner folds fmaximumnum(X, NaN constant) to X, which returns a NaN X
+// unchanged where the instruction returns the canonical NaN. The backend has
+// no bfloat16 or packed half-precision instructions yet, so:
+//  - float16 scalars (f16): fmax.h/fmin.h/fsqrt.h.
+//  - packed pairs (i32, lane 0 in bits 15:0): one scalar operation per lane.
+//  - bfloat16 (i16 bits): the operation on f32, with integer operations and
+//    no bf16 node, because a bf16 node is rounded back from f32 through the
+//    libcall __truncsfbf2, which GAP9's libgcc does not have. A bfloat16 in
+//    the high half of an f32 is that value as an f32 (exact). fmax.s/fmin.s
+//    return one of their inputs or the canonical NaN 0x7fc00000, so the upper
+//    half of the result is already the bfloat16 result (canonical NaN
+//    0x7fc0). fsqrt.s and f16->f32 results are rounded to nearest-even with
+//    integer arithmetic; the only NaN they produce is the canonical one,
+//    which that rounding keeps.
+static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
+  SDLoc DL(N);
+  EVT VT = N->getValueType(0);
+  unsigned IntNo = N->getConstantOperandVal(0);
+  auto C = [&](uint32_t V) { return DAG.getConstant(V, DL, MVT::i32); };
+  // Operand I as an i32 (i16 operands are any-extended), result as VT.
+  auto Arg = [&](unsigned I) {
+    SDValue V = N->getOperand(I);
+    return V.getValueType() == MVT::i32
+               ? V
+               : DAG.getNode(ISD::ANY_EXTEND, DL, MVT::i32, V);
+  };
+  auto Ret = [&](SDValue X) {
+    return VT == MVT::i32 ? X : DAG.getNode(ISD::TRUNCATE, DL, VT, X);
+  };
+  // Lane 0 / lane 1 of X as an f16 (Zhinx: the low half of the register).
+  auto HalfLane = [&](SDValue X, unsigned Lane) {
+    if (Lane)
+      X = DAG.getNode(ISD::SRL, DL, MVT::i32, X, C(16));
+    return DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::f16, X);
+  };
+  // Lane 0 / lane 1 bfloat16 of X as an f32.
+  auto Bf16Lane = [&](SDValue X, unsigned Lane) {
+    return DAG.getBitcast(
+        MVT::f32, Lane == 0 ? DAG.getNode(ISD::SHL, DL, MVT::i32, X, C(16))
+                            : DAG.getNode(ISD::AND, DL, MVT::i32, X,
+                                          C(0xffff0000)));
+  };
+  // Two f16 results packed into an i32.
+  auto PackHalves = [&](SDValue Lo, SDValue Hi) {
+    SDValue L = DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, MVT::i32, Lo);
+    SDValue H = DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, MVT::i32, Hi);
+    return DAG.getNode(ISD::OR, DL, MVT::i32,
+                       DAG.getNode(ISD::AND, DL, MVT::i32, L, C(0xffff)),
+                       DAG.getNode(ISD::SHL, DL, MVT::i32, H, C(16)));
+  };
+  // f32 -> bfloat16 bits (bits 15:0, upper bits zero), round to nearest,
+  // ties to even.
+  auto RoundToBf16 = [&](SDValue F) {
+    SDValue U = DAG.getBitcast(MVT::i32, F);
+    SDValue Odd = DAG.getNode(ISD::AND, DL, MVT::i32,
+                              DAG.getNode(ISD::SRL, DL, MVT::i32, U, C(16)),
+                              C(1));
+    SDValue Bias = DAG.getNode(ISD::ADD, DL, MVT::i32, Odd, C(0x7fff));
+    return DAG.getNode(ISD::SRL, DL, MVT::i32,
+                       DAG.getNode(ISD::ADD, DL, MVT::i32, U, Bias), C(16));
+  };
+
+  switch (IntNo) {
+  default:
+    return SDValue();
+  case Intrinsic::riscv_pulp_f16max:
+    return DAG.getNode(RISCVISD::FMAX, DL, VT, N->getOperand(1),
+                       N->getOperand(2));
+  case Intrinsic::riscv_pulp_f16min:
+    return DAG.getNode(RISCVISD::FMIN, DL, VT, N->getOperand(1),
+                       N->getOperand(2));
+  case Intrinsic::riscv_pulp_f16sqrt:
+    return DAG.getNode(ISD::FSQRT, DL, VT, N->getOperand(1));
+  case Intrinsic::riscv_pulp_f16max2:
+  case Intrinsic::riscv_pulp_f16min2: {
+    unsigned Opc = IntNo == Intrinsic::riscv_pulp_f16max2 ? RISCVISD::FMAX
+                                                          : RISCVISD::FMIN;
+    SDValue X = Arg(1), Y = Arg(2);
+    return Ret(PackHalves(
+        DAG.getNode(Opc, DL, MVT::f16, HalfLane(X, 0), HalfLane(Y, 0)),
+        DAG.getNode(Opc, DL, MVT::f16, HalfLane(X, 1), HalfLane(Y, 1))));
+  }
+  case Intrinsic::riscv_pulp_f16altmax:
+  case Intrinsic::riscv_pulp_f16altmin:
+  case Intrinsic::riscv_pulp_f16altmax2:
+  case Intrinsic::riscv_pulp_f16altmin2: {
+    unsigned Opc = (IntNo == Intrinsic::riscv_pulp_f16altmax ||
+                    IntNo == Intrinsic::riscv_pulp_f16altmax2)
+                       ? RISCVISD::FMAX
+                       : RISCVISD::FMIN;
+    SDValue X = Arg(1), Y = Arg(2);
+    SDValue R0 = DAG.getBitcast(
+        MVT::i32,
+        DAG.getNode(Opc, DL, MVT::f32, Bf16Lane(X, 0), Bf16Lane(Y, 0)));
+    SDValue Lo = DAG.getNode(ISD::SRL, DL, MVT::i32, R0, C(16));
+    if (IntNo == Intrinsic::riscv_pulp_f16altmax ||
+        IntNo == Intrinsic::riscv_pulp_f16altmin)
+      return Ret(Lo);
+    SDValue R1 = DAG.getBitcast(
+        MVT::i32,
+        DAG.getNode(Opc, DL, MVT::f32, Bf16Lane(X, 1), Bf16Lane(Y, 1)));
+    return Ret(DAG.getNode(
+        ISD::OR, DL, MVT::i32, Lo,
+        DAG.getNode(ISD::AND, DL, MVT::i32, R1, C(0xffff0000))));
+  }
+  case Intrinsic::riscv_pulp_f16altsqrt:
+    return Ret(RoundToBf16(
+        DAG.getNode(ISD::FSQRT, DL, MVT::f32, Bf16Lane(Arg(1), 0))));
+  case Intrinsic::riscv_pulp_v2hftov2ohf: {
+    SDValue X = Arg(1);
+    SDValue Lo = RoundToBf16(
+        DAG.getNode(ISD::FP_EXTEND, DL, MVT::f32, HalfLane(X, 0)));
+    SDValue Hi = RoundToBf16(
+        DAG.getNode(ISD::FP_EXTEND, DL, MVT::f32, HalfLane(X, 1)));
+    return Ret(DAG.getNode(ISD::OR, DL, MVT::i32, Lo,
+                           DAG.getNode(ISD::SHL, DL, MVT::i32, Hi, C(16))));
+  }
+  case Intrinsic::riscv_pulp_v2ohftov2hf: {
+    SDValue X = Arg(1);
+    // Fold a constant here: the generic fp_round constant fold keeps a NaN's
+    // payload, while fcvt.h.s (like vfcvt.h.ah) returns the canonical NaN.
+    if (auto *CX = dyn_cast<ConstantSDNode>(X)) {
+      uint64_t V = CX->getZExtValue(), R = 0;
+      for (unsigned L = 0; L != 2; ++L) {
+        APFloat F(APFloat::BFloat(), APInt(16, (V >> (16 * L)) & 0xffff));
+        uint64_t H = 0x7e00;
+        if (!F.isNaN()) {
+          bool LosesInfo;
+          F.convert(APFloat::IEEEhalf(), APFloat::rmNearestTiesToEven,
+                    &LosesInfo);
+          H = F.bitcastToAPInt().getZExtValue();
+        }
+        R |= H << (16 * L);
+      }
+      return Ret(C(R));
+    }
+    SDValue Zero = DAG.getIntPtrConstant(0, DL, /*isTarget=*/true);
+    return Ret(PackHalves(
+        DAG.getNode(ISD::FP_ROUND, DL, MVT::f16, Bf16Lane(X, 0), Zero),
+        DAG.getNode(ISD::FP_ROUND, DL, MVT::f16, Bf16Lane(X, 1), Zero)));
+  }
+  }
+}
+
 SDValue RISCVTargetLowering::LowerINTRINSIC_WO_CHAIN(SDValue Op,
                                                      SelectionDAG &DAG) const {
   unsigned IntNo = Op.getConstantOperandVal(0);
   SDLoc DL(Op);
   MVT XLenVT = Subtarget.getXLenVT();
 
+  // PULP (20/F043)
+  if (SDValue V = lowerPulpDeferredImmIntrinsic(Op, DAG, IntNo, XLenVT))
+    return V;
+
   switch (IntNo) {
   default:
     break; // Don't custom lower most intrinsics.
+  case Intrinsic::riscv_pulp_f16max:
+  case Intrinsic::riscv_pulp_f16min:
+  case Intrinsic::riscv_pulp_f16sqrt:
+  case Intrinsic::riscv_pulp_f16altmax:
+  case Intrinsic::riscv_pulp_f16altmin:
+  case Intrinsic::riscv_pulp_f16altsqrt:
+  case Intrinsic::riscv_pulp_f16max2:
+  case Intrinsic::riscv_pulp_f16min2:
+  case Intrinsic::riscv_pulp_f16altmax2:
+  case Intrinsic::riscv_pulp_f16altmin2:
+  case Intrinsic::riscv_pulp_v2hftov2ohf:
+  case Intrinsic::riscv_pulp_v2ohftov2hf:
+    return lowerPULPFP16Intrinsic(Op.getNode(), DAG);
   case Intrinsic::riscv_tuple_insert: {
     SDValue Vec = Op.getOperand(1);
     SDValue SubVec = Op.getOperand(2);
@@ -12202,6 +12672,31 @@ SDValue RISCVTargetLowering::LowerINTRINSIC_WO_CHAIN(SDValue Op,
   case Intrinsic::riscv_clmulr: {
     unsigned Opc = IntNo == Intrinsic::riscv_clmulh ? ISD::CLMULH : ISD::CLMULR;
     return DAG.getNode(Opc, DL, XLenVT, Op.getOperand(1), Op.getOperand(2));
+  }
+  // GAP9 f32 scalar builtins (__builtin_pulp_f32max, ...): each one is a
+  // single F/Zfinx instruction, so lower to the node that selects it.
+  // fmax.s/fmin.s are exactly IEEE 754-2019 maximumNumber/minimumNumber.
+  case Intrinsic::riscv_pulp_f32max:
+    return DAG.getNode(ISD::FMAXIMUMNUM, DL, Op.getValueType(),
+                       Op.getOperand(1), Op.getOperand(2));
+  case Intrinsic::riscv_pulp_f32min:
+    return DAG.getNode(ISD::FMINIMUMNUM, DL, Op.getValueType(),
+                       Op.getOperand(1), Op.getOperand(2));
+  case Intrinsic::riscv_pulp_f32abs:
+    return DAG.getNode(ISD::FABS, DL, Op.getValueType(), Op.getOperand(1));
+  case Intrinsic::riscv_pulp_f32sqrt:
+    return DAG.getNode(ISD::FSQRT, DL, Op.getValueType(), Op.getOperand(1));
+  // fcvt.w.s with a fixed rounding mode; saturates like the instruction
+  // (NaN gives INT_MAX), which fp_to_sint of round/floor/ceil does not.
+  case Intrinsic::riscv_pulp_rintsf2:
+  case Intrinsic::riscv_pulp_rdownsf2:
+  case Intrinsic::riscv_pulp_rupsf2: {
+    RISCVFPRndMode::RoundingMode RM =
+        IntNo == Intrinsic::riscv_pulp_rintsf2    ? RISCVFPRndMode::RMM
+        : IntNo == Intrinsic::riscv_pulp_rdownsf2 ? RISCVFPRndMode::RDN
+                                                  : RISCVFPRndMode::RUP;
+    return DAG.getNode(RISCVISD::FCVT_X, DL, XLenVT, Op.getOperand(1),
+                       DAG.getTargetConstant(RM, DL, XLenVT));
   }
   case Intrinsic::riscv_paadd:
   case Intrinsic::riscv_paaddu:
@@ -16219,7 +16714,8 @@ void RISCVTargetLowering::ReplaceNodeResults(SDNode *N,
     if (VT == MVT::i16 &&
         ((Op0VT == MVT::f16 && Subtarget.hasStdExtZfhminOrZhinxmin()) ||
          (Op0VT == MVT::bf16 &&
-          (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXCVbf())))) {
+          (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXCVbf() ||
+                              Subtarget.hasVendorXpulpf16alt())))) {
       SDValue FPConv = DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, XLenVT, Op0);
       Results.push_back(DAG.getNode(ISD::TRUNCATE, DL, MVT::i16, FPConv));
     } else if (VT == MVT::i32 && Op0VT == MVT::f32 && Subtarget.is64Bit() &&
@@ -16367,6 +16863,21 @@ void RISCVTargetLowering::ReplaceNodeResults(SDNode *N,
     default:
       llvm_unreachable(
           "Don't know how to custom type legalize this intrinsic!");
+    case Intrinsic::riscv_pulp_f16max:
+    case Intrinsic::riscv_pulp_f16min:
+    case Intrinsic::riscv_pulp_f16sqrt:
+    case Intrinsic::riscv_pulp_f16altmax:
+    case Intrinsic::riscv_pulp_f16altmin:
+    case Intrinsic::riscv_pulp_f16altsqrt:
+    case Intrinsic::riscv_pulp_f16max2:
+    case Intrinsic::riscv_pulp_f16min2:
+    case Intrinsic::riscv_pulp_f16altmax2:
+    case Intrinsic::riscv_pulp_f16altmin2:
+    case Intrinsic::riscv_pulp_v2hftov2ohf:
+    case Intrinsic::riscv_pulp_v2ohftov2hf:
+      // The bfloat16 scalar builtins return i16.
+      Results.push_back(lowerPULPFP16Intrinsic(N, DAG));
+      return;
     case Intrinsic::experimental_get_vector_length: {
       SDValue Res = lowerGetVectorLength(N, DAG, Subtarget);
       Results.push_back(DAG.getNode(ISD::TRUNCATE, DL, MVT::i32, Res));
@@ -16415,6 +16926,12 @@ void RISCVTargetLowering::ReplaceNodeResults(SDNode *N,
                                     DAG.getVectorIdxConstant(0, DL)));
       return;
     }
+    case Intrinsic::riscv_pulp_trunch:
+    case Intrinsic::riscv_pulp_truncb:
+      // (short)x / (char)x: a plain truncate of the i32 operand (task 20/F037).
+      Results.push_back(
+          DAG.getNode(ISD::TRUNCATE, DL, N->getValueType(0), N->getOperand(1)));
+      return;
     case Intrinsic::riscv_orc_b:
     case Intrinsic::riscv_brev8:
     case Intrinsic::riscv_sha256sig0:
@@ -25241,6 +25758,7 @@ RISCVTargetLowering::EmitInstrWithCustomInserter(MachineInstr &MI,
   case RISCV::Select_FPR16_Using_CC_GPR:
   case RISCV::Select_FPR16INX_Using_CC_GPR:
   case RISCV::Select_FPR16BFINX_Using_CC_GPR:
+  case RISCV::Select_FPR16AHINX_Using_CC_GPR:
   case RISCV::Select_FPR32_Using_CC_GPR:
   case RISCV::Select_FPR32INX_Using_CC_GPR:
   case RISCV::Select_FPR64_Using_CC_GPR:
@@ -26588,6 +27106,23 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
   if (Constraint.size() == 1) {
     switch (Constraint[0]) {
     case 'r':
+      // PULP Xpulpv2: a packed v2i16/v4i8 lives in one GPR, as in GAP9 GCC.
+      // The register class must hold the type (GPRAV2/GPRAV4, the GPRs).
+      if (VT == MVT::v2i16 && Subtarget.hasPULPExtV2())
+        return std::make_pair(0U, &RISCV::GPRAV2RegClass);
+      if (VT == MVT::v4i8 && Subtarget.hasPULPExtV2())
+        return std::make_pair(0U, &RISCV::GPRAV4RegClass);
+      // A packed v2f16/v2bf16 (the GAP9 SDK's vfcvt_h_x / vfcvt_x_h macros)
+      // lives in one GPR too. When the type is legal (CORE-V Xcvhv/XCVbfv)
+      // its class holds it; otherwise an i32 class, and the generic inline-asm
+      // code bitcasts the 32-bit value to i32, as LLVM 20 did for the fork.
+      if ((VT == MVT::v2f16 || VT == MVT::v2bf16) && Subtarget.hasPULPExtV2()) {
+        if (Subtarget.isXCVPackedFPType(VT))
+          return std::make_pair(0U, VT == MVT::v2f16
+                                        ? &RISCV::GPRV2F16RegClass
+                                        : &RISCV::GPRV2BF16RegClass);
+        return std::make_pair(0U, &RISCV::GPRNoX0RegClass);
+      }
       // TODO: Support fixed vectors up to XLen for P extension?
       if (VT.isVector())
         break;
@@ -27189,6 +27724,40 @@ bool RISCVTargetLowering::getIndexedAddressParts(SDNode *Op, SDValue &Base,
   return false;
 }
 
+bool RISCVTargetLowering::getIndexedAddressPartsPulp(
+    const SDNode *Op, SDValue &Base, SDValue &Offset,
+    const ISD::MemIndexedMode &AM, const SelectionDAG &DAG, EVT VT) const {
+
+  if (!Subtarget.hasPULPExtV2())
+    return false;
+
+  if (Op->getOpcode() != ISD::ADD)
+    return false;
+
+  // Xpulp supports i8, i16, and i32 post-increments, plus f32 loads when Zfinx
+  // keeps floats in GPRs (selected onto the same p.lw instructions; f32 stores
+  // are rejected earlier because their indexed store action is not Legal), and
+  // bf16 loads with Xpulpf16alt and f16 loads with Zhinx (p.lhu, likewise
+  // loads only).
+  if (!(VT == MVT::i8 || VT == MVT::i16 || VT == MVT::i32 ||
+        (VT == MVT::f32 && Subtarget.hasStdExtZfinx()) ||
+        (VT == MVT::f16 && Subtarget.hasStdExtZhinxmin()) ||
+        (VT == MVT::bf16 && Subtarget.hasVendorXpulpf16alt())))
+    return false;
+
+  Base = Op->getOperand(0);
+  Offset = Op->getOperand(1);
+
+  // If offset is an immediate, it must fit within 12 bits signed
+  if (ConstantSDNode *ConstOffset = dyn_cast<ConstantSDNode>(Offset)) {
+    uint64_t Imm = ConstOffset->getZExtValue();
+    if (!isInt<12>(Imm))
+      return false;
+  }
+
+  return true;
+}
+
 bool RISCVTargetLowering::getPreIndexedAddressParts(SDNode *N, SDValue &Base,
                                                     SDValue &Offset,
                                                     ISD::MemIndexedMode &AM,
@@ -27256,14 +27825,22 @@ bool RISCVTargetLowering::getPostIndexedAddressParts(SDNode *N, SDNode *Op,
   } else
     return false;
 
-  if (!getIndexedAddressParts(Op, Base, Offset, AM, DAG))
-    return false;
+  if (Subtarget.hasPULPExtV2()) {
+    if (!getIndexedAddressPartsPulp(Op, Base, Offset, AM, DAG, VT))
+      return false;
+  } else {
+    if (!getIndexedAddressParts(Op, Base, Offset, AM, DAG))
+      return false;
+  }
+
   // Post-indexing updates the base, so it's not a valid transform
   // if that's not the same as the load's pointer.
-  if (Ptr != Base)
+  if (Ptr != Base) {
     return false;
+  }
 
   AM = ISD::POST_INC;
+
   return true;
 }
 
@@ -27393,7 +27970,7 @@ bool RISCVTargetLowering::isFMAFasterThanFMulAndFAdd(const MachineFunction &MF,
     // CORE-V XCVbf / XCVbfv: cv.fmadd.bf16, cv.vfmac.bf16.
     if (VT.isVector())
       return VT == MVT::v2bf16 && Subtarget.hasXCVbfvPackedType();
-    return Subtarget.hasVendorXCVbf();
+    return Subtarget.hasVendorXCVbf() || Subtarget.hasVendorXpulpf16alt();
   case MVT::f16:
     // CORE-V Xcvhv: cv.vfmac.h.
     if (VT.isVector() && Subtarget.hasXCVhvPackedType())
@@ -27547,9 +28124,21 @@ bool RISCVTargetLowering::allowsMisalignedMemoryAccesses(
     return Subtarget.enableUnalignedScalarMem();
   }
 
+  // PULP packed SIMD: v2i16 and v4i8 live in GPRs and are loaded/stored as a
+  // plain 32-bit lw/sw (LOAD/STORE are promoted to i32 above), so they have
+  // exactly the alignment rules of an i32 scalar access, not the RVV
+  // element-alignment rule below. Answering "element aligned is fine" here
+  // made the DAG combiner merge two adjacent i16 (or four i8) copies into one
+  // v2i16 (v4i8) access that legalization split back up, forever.
+  if (Subtarget.hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8)) {
+    if (Fast)
+      *Fast = Subtarget.enableUnalignedScalarMem();
+    return Subtarget.enableUnalignedScalarMem();
+  }
+
   // All vector implementations must support element alignment
   EVT ElemVT = VT.getVectorElementType();
-  if (Alignment >= ElemVT.getStoreSize()) {
+  if (Alignment >= ElemVT.getStoreSize() || Subtarget.hasPULPExtV2()) {
     if (Fast)
       *Fast = 1;
     return true;

@@ -153,6 +153,9 @@ public:
 
   void mirFileLoaded(MachineFunction &MF) const override;
 
+  // GAP9 Xpulpf16alt: the libgcc name of the double -> bfloat16 conversion.
+  void initLibcallLoweringInfo(LibcallLoweringInfo &Info) const override;
+
   bool enableMachineScheduler() const override { return true; }
 
   bool enablePostRAScheduler() const override { return UsePostRAScheduler; }
@@ -363,6 +366,10 @@ public:
   }
   bool isXCVPackedFPType(MVT VT) const {
     return isXCVhvPackedType(VT) || isXCVbfvPackedType(VT);
+  }
+  // PULP Xpulpv2: v2i16 and v4i8 held in one GPR, passed like an XLenVT.
+  bool isPulpPackedType(MVT VT) const {
+    return hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8);
   }
   bool isPExtPackedDoubleType(MVT VT) const;
 

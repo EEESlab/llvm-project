@@ -585,6 +585,8 @@ public:
   TTI::MemCmpExpansionOptions
   enableMemCmpExpansion(bool OptSize, bool IsZeroCmp) const override;
 
+  bool isLoweredToCall(const Function *F) const override;
+
   bool enableSelectOptimize() const override {
     return ST->enableSelectOptimize();
   }

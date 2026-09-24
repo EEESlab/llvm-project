@@ -401,7 +401,8 @@ static bool CC_RISCV_Impl(unsigned ValNo, MVT ValVT, MVT LocVT,
 
   // Any return value split in to more than two values can't be returned
   // directly. Vectors are returned via the available vector registers.
-  if ((!LocVT.isVector() || Subtarget.isPExtPackedType(LocVT)) && IsRet &&
+  if ((!LocVT.isVector() || (Subtarget.isPExtPackedType(LocVT) ||
+       Subtarget.isPulpPackedType(LocVT))) && IsRet &&
       ValNo > 1)
     return true;
 
@@ -459,7 +460,8 @@ static bool CC_RISCV_Impl(unsigned ValNo, MVT ValVT, MVT LocVT,
   // Zhinx. Without XCVbf it is passed in the low half of a GPR too (the
   // custom-GPR case below), so the two are compatible.
   if ((LocVT == MVT::f16 && Subtarget.hasStdExtZhinxmin()) ||
-      (LocVT == MVT::bf16 && Subtarget.hasVendorXCVbf())) {
+      (LocVT == MVT::bf16 &&
+       (Subtarget.hasVendorXCVbf() || Subtarget.hasVendorXpulpf16alt()))) {
     if (MCRegister Reg = State.AllocateReg(getArgGPR16s(ABI))) {
       State.addLoc(CCValAssign::getReg(ValNo, ValVT, Reg, LocVT, LocInfo));
       return false;
@@ -566,7 +568,8 @@ static bool CC_RISCV_Impl(unsigned ValNo, MVT ValVT, MVT LocVT,
   // If the split argument only had two elements, it should be passed directly
   // in registers or on the stack.
   if ((LocVT.isScalarInteger() ||
-       (Subtarget.isPExtPackedType(LocVT) && LocVT.getSizeInBits() == XLen)) &&
+       ((Subtarget.isPExtPackedType(LocVT) ||
+       Subtarget.isPulpPackedType(LocVT)) && LocVT.getSizeInBits() == XLen)) &&
       ArgFlags.isSplitEnd() && PendingLocs.size() <= 1) {
     assert(PendingLocs.size() == 1 && "Unexpected PendingLocs.size()");
     // Apply the normal calling convention rules to the first half of the
@@ -583,7 +586,8 @@ static bool CC_RISCV_Impl(unsigned ValNo, MVT ValVT, MVT LocVT,
   // values. Split vectors excluding P extension packed vectors(see
   // isPExtPackedType) are passed via a mix of registers and indirectly, so
   // treat them as we would any other argument.
-  if ((LocVT.isScalarInteger() || Subtarget.isPExtPackedType(LocVT)) &&
+  if ((LocVT.isScalarInteger() || (Subtarget.isPExtPackedType(LocVT) ||
+       Subtarget.isPulpPackedType(LocVT))) &&
       (ArgFlags.isSplit() || !PendingLocs.empty())) {
     PendingLocs.push_back(
         CCValAssign::getPending(ValNo, ValVT, LocVT, LocInfo));
@@ -600,7 +604,8 @@ static bool CC_RISCV_Impl(unsigned ValNo, MVT ValVT, MVT LocVT,
 
   // FIXME: If P extension and V extension are enabled at the same time,
   // who should go first?
-  if (!Subtarget.isPExtPackedType(LocVT) &&
+  if (!(Subtarget.isPExtPackedType(LocVT) ||
+       Subtarget.isPulpPackedType(LocVT)) &&
       !Subtarget.isXCVPackedFPType(LocVT) &&
       (LocVT.isVector() || LocVT.isRISCVVectorTuple())) {
     Reg = allocateRVVReg(LocVT, ValNo, State, TLI);
@@ -660,7 +665,8 @@ static bool CC_RISCV_Impl(unsigned ValNo, MVT ValVT, MVT LocVT,
   }
 
   assert(((LocVT.isFloatingPoint() && !LocVT.isVector()) || LocVT == XLenVT ||
-          Subtarget.isPExtPackedType(LocVT) ||
+          (Subtarget.isPExtPackedType(LocVT) ||
+       Subtarget.isPulpPackedType(LocVT)) ||
           Subtarget.isXCVPackedFPType(LocVT) ||
           (TLI.getSubtarget().hasVInstructions() &&
            (LocVT.isVector() || LocVT.isRISCVVectorTuple()))) &&
@@ -727,7 +733,8 @@ static bool CC_RISCV_FastCC(unsigned ValNo, MVT ValVT, MVT LocVT,
 
   // Check if there is an available GPRF16 before hitting the stack.
   if ((LocVT == MVT::f16 && Subtarget.hasStdExtZhinxmin()) ||
-      (LocVT == MVT::bf16 && Subtarget.hasVendorXCVbf())) {
+      (LocVT == MVT::bf16 &&
+       (Subtarget.hasVendorXCVbf() || Subtarget.hasVendorXpulpf16alt()))) {
     if (MCRegister Reg = State.AllocateReg(getFastCCArgGPRF16s(ABI))) {
       State.addLoc(CCValAssign::getReg(ValNo, ValVT, Reg, LocVT, LocInfo));
       return false;
@@ -770,7 +777,8 @@ static bool CC_RISCV_FastCC(unsigned ValNo, MVT ValVT, MVT LocVT,
   }
 
   // The packed vectors of XLen bits (P, XCVsimd) are passed as XLenVT
-  bool IsPackedVector = Subtarget.isPExtPackedType(LocVT) &&
+  bool IsPackedVector = (Subtarget.isPExtPackedType(LocVT) ||
+       Subtarget.isPulpPackedType(LocVT)) &&
                   LocVT.getSizeInBits() == Subtarget.getXLen();
 
   if (LocVT.isVector() && !IsPackedVector) {

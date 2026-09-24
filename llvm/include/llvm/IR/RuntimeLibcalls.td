@@ -1015,6 +1015,8 @@ def __trunctfhf2_f128 : RuntimeLibcallImpl<FPROUND_F128_F16, "__trunctfhf2">;
 def __trunctfhf2_ppcf128 : RuntimeLibcallImpl<FPROUND_PPCF128_F16, "__trunctfhf2">;
 def __truncsfbf2 : RuntimeLibcallImpl<FPROUND_F32_BF16>;
 def __truncdfbf2 : RuntimeLibcallImpl<FPROUND_F64_BF16>;
+// GAP9 libgcc's name for __truncdfbf2 (RISC-V Xpulpf16alt).
+def __truncdfohf2 : RuntimeLibcallImpl<FPROUND_F64_BF16>;
 def __truncxfbf2 : RuntimeLibcallImpl<FPROUND_F80_BF16>;
 def __trunctfbf2 : RuntimeLibcallImpl<FPROUND_F128_BF16>;
 def __truncdfsf2 : RuntimeLibcallImpl<FPROUND_F64_F32>;

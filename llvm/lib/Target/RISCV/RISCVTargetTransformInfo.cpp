@@ -391,6 +391,11 @@ InstructionCost RISCVTTIImpl::getIntImmCostInst(unsigned Opcode, unsigned Idx,
     // bclri
     if (ST->hasStdExtZbs() && (~Imm).isPowerOf2())
       return TTI::TCC_Free;
+    // PULP p.bclr clears any contiguous bit field (RISCVInstrInfoXpulp.td), so
+    // keep the mask next to the and where instruction selection can use it.
+    if (ST->hasPULPExtV2() && !ST->is64Bit() && Imm.getBitWidth() == 32 &&
+        (~Imm).isShiftedMask())
+      return TTI::TCC_Free;
     if (Inst && Idx == 1 && Imm.getBitWidth() <= ST->getXLen() &&
         canUseShiftPair(Inst, Imm))
       return TTI::TCC_Free;
@@ -406,6 +411,10 @@ InstructionCost RISCVTTIImpl::getIntImmCostInst(unsigned Opcode, unsigned Idx,
   case Instruction::Xor:
     // bseti/binvi
     if (ST->hasStdExtZbs() && Imm.isPowerOf2())
+      return TTI::TCC_Free;
+    // PULP p.bset sets any contiguous bit field (not for xor).
+    if (Opcode == Instruction::Or && ST->hasPULPExtV2() && !ST->is64Bit() &&
+        Imm.getBitWidth() == 32 && Imm.isShiftedMask())
       return TTI::TCC_Free;
     Takes12BitImm = true;
     break;
@@ -822,7 +831,7 @@ RISCVTTIImpl::getShuffleCost(TTI::ShuffleKind Kind, VectorType *DstTy,
   // TODO: Add proper cost model for P extension fixed vectors (e.g., v4i16)
   // For now, skip all fixed vector cost analysis when P extension is available
   // to avoid crashes in getMinRVVVectorSizeInBits()
-  if (ST->hasStdExtP() && isa<FixedVectorType>(SrcTy))
+  if ((ST->hasStdExtP() || ST->hasPULPExtV2()) && isa<FixedVectorType>(SrcTy))
     return 1;
 
   // CORE-V Xcvhv: each two-lane piece (one GPR) of the result is built on
@@ -1189,7 +1198,7 @@ InstructionCost RISCVTTIImpl::getScalarizationOverhead(
   // TODO: Add proper cost model for P extension fixed vectors (e.g., v4i16)
   // For now, skip all fixed vector cost analysis when P extension is available
   // to avoid crashes in getMinRVVVectorSizeInBits()
-  if (ST->hasStdExtP() && isa<FixedVectorType>(Ty)) {
+  if ((ST->hasStdExtP() || ST->hasPULPExtV2()) && isa<FixedVectorType>(Ty)) {
     return 1; // Treat as single instruction cost for now
   }
 
@@ -2543,6 +2552,11 @@ InstructionCost RISCVTTIImpl::getMemoryOpCost(unsigned Opcode, Type *Src,
     if (CostKind != TTI::TCK_RecipThroughput)
       return Cost;
 
+    // PULP Xpulpv2: a packed v2i16/v4i8 is one lw/sw (BasicTTI would
+    // scalarize it, as it does for any non-RVV fixed vector).
+    if (Src->isVectorTy() && ST->isPulpPackedType(LT.second))
+      return Cost;
+
     // Our actual lowering for the case where a wider legal type is available
     // uses the a VL predicated load on the wider type.  This is reflected in
     // the result of getTypeLegalizationCost, but BasicTTI assumes the
@@ -2570,6 +2584,14 @@ InstructionCost RISCVTTIImpl::getCmpSelInstrCost(
     unsigned Opcode, Type *ValTy, Type *CondTy, CmpInst::Predicate VecPred,
     TTI::TargetCostKind CostKind, TTI::OperandValueInfo Op1Info,
     TTI::OperandValueInfo Op2Info, const Instruction *I) const {
+  // PULP Xpulpv2: for code size a compare or select of packed v2i16/v4i8 is
+  // one instruction (BasicTTI would scalarize them). The throughput cost is
+  // left to the generic analysis.
+  if (auto *FVTy = dyn_cast<FixedVectorType>(ValTy);
+      FVTy && CostKind != TTI::TCK_RecipThroughput &&
+      ST->isPulpPackedType(TLI->getValueType(DL, FVTy, true).getSimpleVT()))
+    return 1;
+
   if (CostKind != TTI::TCK_RecipThroughput)
     return BaseT::getCmpSelInstrCost(Opcode, ValTy, CondTy, VecPred, CostKind,
                                      Op1Info, Op2Info, I);
@@ -2743,7 +2765,7 @@ InstructionCost RISCVTTIImpl::getVectorInstrCost(
   // TODO: Add proper cost model for P extension fixed vectors (e.g., v4i16)
   // For now, skip all fixed vector cost analysis when P extension is available
   // to avoid crashes in getMinRVVVectorSizeInBits()
-  if (ST->hasStdExtP() && isa<FixedVectorType>(Val)) {
+  if ((ST->hasStdExtP() || ST->hasPULPExtV2()) && isa<FixedVectorType>(Val)) {
     return 1; // Treat as single instruction cost for now
   }
 
@@ -3576,6 +3598,10 @@ bool RISCVTTIImpl::preferAlternateOpcodeVectorization() const {
 TTI::AddressingModeKind
 RISCVTTIImpl::getPreferredAddressingMode(const Loop *L,
                                          ScalarEvolution *SE) const {
+  // PULP Xpulpv2 has post-increment loads/stores; prefer them in LSR.
+  if (ST->hasPULPExtV2())
+    return TTI::AMK_PostIndexed;
+
   if (ST->hasVendorXCVmem() && !ST->is64Bit())
     return TTI::AMK_PostIndexed;
 
@@ -4001,4 +4027,11 @@ RISCVTTIImpl::instCombineIntrinsic(InstCombiner &IC, IntrinsicInst &II) const {
               {PoisonValue::get(RetTy), ConstantInt::get(NewEltTy, NewScalar),
                ConstantInt::get(VLTy, VL / TargetScale)}),
           SourceVecTy));
+}
+
+bool RISCVTTIImpl::isLoweredToCall(const Function *F) const {
+  if (F->getName().starts_with("llvm.riscv.pulp"))
+    return false;
+
+  return BaseT::isLoweredToCall(F);
 }

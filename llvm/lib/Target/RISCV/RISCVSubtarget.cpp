@@ -18,6 +18,7 @@
 #include "RISCVFrameLowering.h"
 #include "RISCVSelectionDAGInfo.h"
 #include "RISCVTargetMachine.h"
+#include "llvm/CodeGen/LibcallLoweringInfo.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -305,4 +306,11 @@ bool RISCVSubtarget::useMIPSLoadStorePairs() const {
 
 bool RISCVSubtarget::useMIPSCCMovInsn() const {
   return UseMIPSCCMovInsn && HasVendorXMIPSCMov;
+}
+
+void RISCVSubtarget::initLibcallLoweringInfo(LibcallLoweringInfo &Info) const {
+  // GAP9 Xpulpf16alt: double -> bfloat16 is GAP9 libgcc's __truncdfohf2 (GAP9
+  // GCC calls it too), not __truncdfbf2, which GAP9's libgcc does not have.
+  if (hasVendorXpulpf16alt())
+    Info.setLibcallImpl(RTLIB::FPROUND_F64_BF16, RTLIB::impl___truncdfohf2);
 }

@@ -1106,6 +1106,10 @@ RISCVCC::CondCode RISCVInstrInfo::getCondFromBranchOpc(unsigned Opc) {
   case RISCV::QC_BGEUI:
   case RISCV::QC_E_BGEUI:
     return RISCVCC::COND_GEU;
+  case RISCV::P_BEQIMM:
+    return RISCVCC::COND_P_BEQIMM;
+  case RISCV::P_BNEIMM:
+    return RISCVCC::COND_P_BNEIMM;
   }
 }
 
@@ -1192,6 +1196,10 @@ unsigned RISCVCC::getBrCond(RISCVCC::CondCode CC, unsigned SelectOpc) {
       return RISCV::BLTU;
     case RISCVCC::COND_GEU:
       return RISCV::BGEU;
+    case RISCVCC::COND_P_BEQIMM:
+      return RISCV::P_BEQIMM;
+    case RISCVCC::COND_P_BNEIMM:
+      return RISCV::P_BNEIMM;
     }
     break;
   case RISCV::Select_GPR_Using_CC_Imm5_Zibi:
@@ -1301,6 +1309,10 @@ RISCVCC::CondCode RISCVCC::getInverseBranchCondition(RISCVCC::CondCode CC) {
     return RISCVCC::COND_GEU;
   case RISCVCC::COND_GEU:
     return RISCVCC::COND_LTU;
+  case RISCVCC::COND_P_BEQIMM:
+    return RISCVCC::COND_P_BNEIMM;
+  case RISCVCC::COND_P_BNEIMM:
+    return RISCVCC::COND_P_BEQIMM;
   }
 }
 
@@ -1329,6 +1341,10 @@ unsigned RISCVCC::getInverseBranchOpcode(unsigned BCC) {
     return RISCV::CV_BNEIMM;
   case RISCV::CV_BNEIMM:
     return RISCV::CV_BEQIMM;
+  case RISCV::P_BEQIMM:
+    return RISCV::P_BNEIMM;
+  case RISCV::P_BNEIMM:
+    return RISCV::P_BEQIMM;
   case RISCV::QC_BEQI:
     return RISCV::QC_BNEI;
   case RISCV::QC_BNEI:
@@ -1383,6 +1399,13 @@ bool RISCVInstrInfo::analyzeBranch(MachineBasicBlock &MBB,
   int NumTerminators = 0;
   for (auto J = I.getReverse(); J != MBB.rend() && isUnpredicatedTerminator(*J);
        J++) {
+    // The PULP hardware loop end marker (placed by PULPFixupHwLoops) stands
+    // for the implicit jump back to the loop start. It is a branch without
+    // condition operands, which the code below cannot express: the block is
+    // unanalyzable, as blocks ending in ARM's t2LoopEnd or t2LoopEndDec are
+    // for ARMBaseInstrInfo::analyzeBranch.
+    if (J->getOpcode() == RISCV::PseudoLOOPend)
+      return true;
     NumTerminators++;
     if (J->getDesc().isUnconditionalBranch() ||
         J->getDesc().isIndirectBranch()) {
@@ -1782,6 +1805,8 @@ bool RISCVInstrInfo::isBranchOffsetInRange(unsigned BranchOp,
   case RISCV::BNEI:
   case RISCV::CV_BEQIMM:
   case RISCV::CV_BNEIMM:
+  case RISCV::P_BEQIMM:
+  case RISCV::P_BNEIMM:
   case RISCV::QC_BEQI:
   case RISCV::QC_BNEI:
   case RISCV::QC_BGEI:
@@ -3181,6 +3206,9 @@ bool RISCVInstrInfo::verifyInstruction(const MachineInstr &MI,
         case RISCVOp::OPERAND_VTYPEI11:
           Ok = isUInt<11>(Imm) && RISCVVType::isValidVType(Imm);
           break;
+        case RISCVOp::OPERAND_UIMM12M1:
+          Ok = isUInt<12>(Imm) && (Imm != 0);
+          break;
         case RISCVOp::OPERAND_SIMM12_LSB00000:
           Ok = isShiftedInt<7, 5>(Imm);
           break;
@@ -4139,6 +4167,7 @@ std::string RISCVInstrInfo::createMIROperandComment(
 
   return Comment;
 }
+
 
 // clang-format off
 #define CASE_RVV_OPCODE_UNMASK_LMUL(OP, LMUL)                                 \
