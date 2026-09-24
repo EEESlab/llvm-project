@@ -79,6 +79,7 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+xcvmem %s -o - | FileCheck --check-prefix=RV32XCVMEM %s
 ; RUN: llc -mtriple=riscv32 -mattr=+xcvmulh %s -o - | FileCheck --check-prefix=RV32XCVMULH %s
 ; RUN: llc -mtriple=riscv32 -mattr=+xcvsimd %s -o - | FileCheck --check-prefix=RV32XCVSIMD %s
+; RUN: llc -mtriple=riscv32 -mattr=+xgap %s -o - | FileCheck --check-prefix=RV32XGAP9 %s
 ; RUN: llc -mtriple=riscv32 -mattr=+xcvbf %s -o - | FileCheck --check-prefix=RV32XCVBF %s
 ; RUN: llc -mtriple=riscv32 -mattr=+xcvbfv %s -o - | FileCheck --check-prefix=RV32XCVBFV %s
 ; RUN: llc -mtriple=riscv32 -mattr=+xcvealu %s -o - | FileCheck --check-prefix=RV32XCVEALU %s
@@ -425,6 +426,7 @@
 ; RV32XCVMEM: .attribute 5, "rv32i2p1_xcvmem1p0"
 ; RV32XCVMULH: .attribute 5, "rv32i2p1_xcvmulh1p0"
 ; RV32XCVSIMD: .attribute 5, "rv32i2p1_xcvsimd1p0"
+; RV32XGAP9: .attribute 5, "rv32i2p1_zicsr2p0_zfinx1p0_zhinx1p0_zhinxmin1p0_xgap9p0_xpulpf16alt1p0_xpulpfvec1p0_xpulpv2p0"
 ; RV32XCVBF: .attribute 5, "rv32i2p1_zicsr2p0_zfinx1p0_xcvbf1p0"
 ; RV32XCVBFV: .attribute 5, "rv32i2p1_zicsr2p0_zfinx1p0_xcvbf1p0_xcvbfv1p0"
 ; RV32XCVEALU: .attribute 5, "rv32i2p1_xcvealu1p0"

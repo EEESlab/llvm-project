@@ -1330,10 +1330,14 @@ R"(All available -march extensions for RISC-V
     xcvmem               1.0
     xcvmulh              1.0
     xcvsimd              1.0
+    xgap                 9.0
     xmipscbop            1.0
     xmipscmov            1.0
     xmipsexectl          1.0
     xmipslsp             1.0
+    xpulpf16alt          1.0
+    xpulpfvec            1.0
+    xpulpv               2.0
     xqccmp               0.3
     xqci                 0.13
     xqcia                0.7

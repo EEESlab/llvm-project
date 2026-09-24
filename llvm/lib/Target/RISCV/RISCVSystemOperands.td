@@ -285,7 +285,7 @@ def : SysReg<"vstimecmph", 0x25D>;
 def : SysReg<"mvendorid", 0xF11>;
 def : SysReg<"marchid", 0xF12>;
 def : SysReg<"mimpid", 0xF13>;
-def : SysReg<"mhartid", 0xF14>;
+def MHARTID : SysReg<"mhartid", 0xF14>;
 def : SysReg<"mconfigptr", 0xF15>;
 
 //===----------------------------------------------------------------------===//
