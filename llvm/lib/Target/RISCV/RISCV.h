@@ -112,6 +112,15 @@ void initializeRISCVPreAllocZilsdOptPass(PassRegistry &);
 FunctionPass *createRISCVZacasABIFixPass();
 void initializeRISCVZacasABIFixPass(PassRegistry &);
 
+FunctionPass *createPULPExpandPseudoPass();
+void initializePULPExpandPseudoPass(PassRegistry &);
+
+FunctionPass *createPULPHardwareLoops();
+void initializePULPHardwareLoopsPass(PassRegistry &);
+
+FunctionPass *createPULPFixupHwLoops();
+void initializePULPFixupHwLoopsPass(PassRegistry &);
+
 InstructionSelector *
 createRISCVInstructionSelector(const RISCVTargetMachine &,
                                const RISCVSubtarget &,
