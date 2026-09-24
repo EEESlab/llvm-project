@@ -359,6 +359,25 @@ static DecodeStatus decodeUImm7EqXLenOperand(MCInst &Inst, uint32_t Imm,
   return MCDisassembler::Success;
 }
 
+static DecodeStatus DecodeGPRAV2RegisterClass(MCInst &Inst, uint64_t RegNo,
+                                               uint64_t Address,
+                                               const MCDisassembler *Decoder) {
+  return DecodeGPRRegisterClass(Inst, RegNo, Address, Decoder);
+}
+
+static DecodeStatus DecodeGPRAV4RegisterClass(MCInst &Inst, uint64_t RegNo,
+                                               uint64_t Address,
+                                               const MCDisassembler *Decoder) {
+  return DecodeGPRRegisterClass(Inst, RegNo, Address, Decoder);
+}
+
+template <unsigned N>
+static DecodeStatus decodeUImmMinus1Operand(MCInst &Inst, uint64_t Imm,
+                                            int64_t Address,
+                                            const MCDisassembler *Decoder) {
+  return decodeUImmOperand<N>(Inst, Imm + 1, Address, Decoder);
+}
+
 template <unsigned N>
 static DecodeStatus decodeUImmNonZeroOperand(MCInst &Inst, uint32_t Imm,
                                              int64_t Address,
@@ -553,6 +572,16 @@ static constexpr DecoderListEntry DecoderList32[]{
     {DecoderTableXAndes32, XAndesGroup, "Andes extensions"},
     {DecoderTableXSMT32, XSMTGroup, "SpacemiT extensions"},
     {DecoderTableXAIF32, XAIFGroup, "AI Foundry extensions"},
+    // GAP9 half-precision ops in GPRs, kept apart from the default table.
+    {DecoderTableXpulpfloat32,
+     {RISCV::FeatureVendorXpulpf16alt, RISCV::FeatureVendorXpulpfvec},
+     "Xpulpfloat custom opcode table (GAP9 half-precision)"},
+    {DecoderTableRV32Xgap932,
+     {RISCV::FeatureVendorXgap9},
+     "RV32Xgap9 custom opcode table (GAP9 extensions)"},
+    {DecoderTableRV32Xpulp32,
+     {RISCV::FeaturePULPExtV2},
+     "RV32Xpulp custom opcode table (PULP extensions)"},
     // Standard Extensions
     {DecoderTable32, {}, "standard 32-bit instructions"},
     {DecoderTableRV32Only32, {}, "RV32-only standard 32-bit instructions"},

@@ -240,6 +240,10 @@ class RISCVAsmParser : public MCTargetAsmParser {
   bool parseDirectiveAttribute();
   bool parseDirectiveInsn(SMLoc L);
   bool parseDirectiveVariantCC();
+  bool parseDirectiveFunc(bool IsEnd);
+
+  /// Name given by the open GNU-as .func directive (PULP), empty if none.
+  std::string PulpOpenFunc;
 
   /// Helper to reset target features for a new arch string. It
   /// also records the new arch string that is expanded by RISCVISAInfo
@@ -571,6 +575,35 @@ public:
            VK == RISCV::S_None;
   }
 
+  // PULP hardware-loop label operands: a bare symbol, or a constant that is
+  // the raw field value (same shape as isBareSimmN for branch targets).
+  template <unsigned N> bool isBareSymbolOrUImm() const {
+    if (!isExpr())
+      return false;
+
+    int64_t Imm;
+    if (evaluateConstantExpr(getExpr(), Imm))
+      return isUInt<N>(Imm);
+
+    RISCV::Specifier VK = RISCV::S_None;
+    return RISCVAsmParser::classifySymbolRef(getExpr(), VK) &&
+           VK == RISCV::S_None;
+  }
+
+  // PULP: a bare symbol, or a constant with isShiftedUInt<5, 1>(Op).
+  bool isUImm6Lsb0Pulp() const {
+    if (!isExpr())
+      return false;
+
+    int64_t Imm;
+    if (evaluateConstantExpr(getExpr(), Imm))
+      return isShiftedUInt<5, 1>(Imm);
+
+    RISCV::Specifier VK = RISCV::S_None;
+    return RISCVAsmParser::classifySymbolRef(getExpr(), VK) &&
+           VK == RISCV::S_None;
+  }
+
   // Predicate methods for AsmOperands defined in RISCVInstrInfo.td
 
   bool isBareSymbol() const {
@@ -759,6 +792,7 @@ public:
   bool isUImm9() const { return isUImm<9>(); }
   bool isUImm10() const { return isUImm<10>(); }
   bool isUImm11() const { return isUImm<11>(); }
+  bool isUImm12() const { return isUImm<12>(); }
   bool isUImm16() const { return isUImm<16>(); }
   bool isUImm20() const { return isUImm<20>(); }
   bool isUImm32() const { return isUImm<32>(); }
@@ -881,6 +915,14 @@ public:
   bool isUImm5Lsb0() const { return isUImmShifted<4, 1>(); }
 
   bool isUImm6Lsb0() const { return isUImmShifted<5, 1>(); }
+
+  // PULP operands.
+  bool isUImm5PCRel() const { return isBareSymbolOrUImm<5>(); }
+  bool isUImm12PCRel() const { return isBareSymbolOrUImm<12>(); }
+  bool isUImm13Lsb0() const { return isUImmShifted<12, 1>(); }
+  bool isUImm12M1() const {
+    return isUImmPred([](int64_t Imm) { return Imm != 0 && isUInt<12>(Imm); });
+  }
 
   bool isUImm7Lsb00() const { return isUImmShifted<5, 2>(); }
 
@@ -1682,6 +1724,18 @@ bool RISCVAsmParser::matchAndEmitInstruction(SMLoc IDLoc, unsigned &Opcode,
     return generateImmOutOfRangeError(Operands, ErrorInfo, 0, (1 << 10) - 1);
   case Match_InvalidUImm11:
     return generateImmOutOfRangeError(Operands, ErrorInfo, 0, (1 << 11) - 1);
+  case Match_InvalidUImm12:
+    return generateImmOutOfRangeError(Operands, ErrorInfo, 0, (1 << 12) - 1);
+  case Match_InvalidUImm5PCRel:
+    return generateImmOutOfRangeError(
+        Operands, ErrorInfo, 0, (1 << 5) - 1,
+        "operand must be a bare symbol name or an immediate integer in the "
+        "range");
+  case Match_InvalidUImm12PCRel:
+    return generateImmOutOfRangeError(
+        Operands, ErrorInfo, 0, (1 << 12) - 1,
+        "operand must be a bare symbol name or an immediate integer in the "
+        "range");
   case Match_InvalidUImm14Lsb00:
     return generateImmOutOfRangeError(
         Operands, ErrorInfo, 0, (1 << 14) - 4,
@@ -2795,6 +2849,14 @@ ParseStatus RISCVAsmParser::parseMemOpBaseReg(OperandVector &Operands) {
   if (!parseRegister(Operands).isSuccess())
     return Error(getLoc(), "expected register");
 
+  // Post-increment addressing mode (PULPV2 ISA extension)
+  if (getSTI().hasFeature(RISCV::FeaturePULPExtV2)) {
+    if (getLexer().is(AsmToken::Exclaim)) {
+      getParser().Lex(); // Eat '!'
+      Operands.push_back(RISCVOperand::createToken("!", getLoc()));
+    }
+  }
+
   if (parseToken(AsmToken::RParen, "expected ')'"))
     return ParseStatus::Failure;
   Operands.push_back(RISCVOperand::createToken(")", getLoc()));
@@ -3050,8 +3112,15 @@ bool RISCVAsmParser::parseOperand(OperandVector &Operands, StringRef Mnemonic) {
     return true;
 
   // Attempt to parse token as a register.
-  if (parseRegister(Operands, true).isSuccess())
+  if (parseRegister(Operands, true).isSuccess()) {
+    // This pattern is valid for the PULPV2 ISA extension
+    if (getSTI().hasFeature(RISCV::FeaturePULPExtV2)) {
+      // Parse memory base register if present
+      if (getLexer().is(AsmToken::LParen))
+        return !parseMemOpBaseReg(Operands).isSuccess();
+    }
     return false;
+  }
 
   // Attempt to parse token as an expression
   if (parseExpression(Operands).isSuccess()) {
@@ -3137,6 +3206,10 @@ ParseStatus RISCVAsmParser::parseDirective(AsmToken DirectiveID) {
     return parseDirectiveInsn(DirectiveID.getLoc());
   if (IDVal == ".variant_cc")
     return parseDirectiveVariantCC();
+  // GNU-as .func/.endfunc, used by the PULP/GAP9 runtime assembly.
+  if (getSTI().hasFeature(RISCV::FeaturePULPExtV2) &&
+      (IDVal == ".func" || IDVal == ".endfunc"))
+    return parseDirectiveFunc(IDVal == ".endfunc");
 
   return ParseStatus::NoMatch;
 }
@@ -3605,6 +3678,40 @@ bool RISCVAsmParser::parseDirectiveVariantCC() {
     return true;
   getTargetStreamer().emitDirectiveVariantCC(
       *getContext().getOrCreateSymbol(Name));
+  return false;
+}
+
+/// parseDirectiveFunc
+///  ::= .func name [, label]
+///  ::= .endfunc
+/// GNU as (read.c, do_s_func) uses these only to emit STABS debug info for
+/// hand-written assembly when assembling with --gstabs; otherwise it checks
+/// that they pair up and emits nothing. The PULP/GAP9 runtime assembly uses
+/// them, and GNU as for RISC-V never emits STABS unless asked, so accept them
+/// with the same pairing checks and emit nothing.
+bool RISCVAsmParser::parseDirectiveFunc(bool IsEnd) {
+  SMLoc Loc = getLoc();
+  if (IsEnd) {
+    if (parseEOL())
+      return true;
+    if (PulpOpenFunc.empty())
+      return Error(Loc, "missing .func");
+    PulpOpenFunc.clear();
+    return false;
+  }
+  if (!PulpOpenFunc.empty())
+    return Error(Loc, ".endfunc missing for previous .func");
+  StringRef Name;
+  if (getParser().parseIdentifier(Name))
+    return TokError("expected symbol name");
+  if (parseOptionalToken(AsmToken::Comma)) {
+    StringRef Label;
+    if (getParser().parseIdentifier(Label))
+      return TokError("expected label name");
+  }
+  if (parseEOL())
+    return true;
+  PulpOpenFunc = Name.str();
   return false;
 }
 

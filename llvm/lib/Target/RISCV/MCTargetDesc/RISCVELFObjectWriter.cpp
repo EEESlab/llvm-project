@@ -109,6 +109,10 @@ unsigned RISCVELFObjectWriter::getRelocType(const MCFixup &Fixup,
       return ELF::R_RISCV_CVPCREL_UI12;
     case RISCV::fixup_riscv_cv_hwloop_uimm5:
       return ELF::R_RISCV_CVPCREL_URS1;
+    case RISCV::fixup_pulpv2_loop_setup:
+      return ELF::R_PULPV2_LOOP_SETUP;
+    case RISCV::fixup_pulpv2_loop_setupi:
+      return ELF::R_PULPV2_LOOP_SETUPI;
     }
   }
 

@@ -72,6 +72,12 @@ enum Fixups {
   // 5-bit PC-relative loop end offset in bits 19-15, in four-byte units
   fixup_riscv_cv_hwloop_uimm5,
 
+  // PULP specific fixups
+  // fixup_pulpv2_loop_setup(i) - PC-relative end of the hardware loop setup
+  // instructions, in halfwords: 12-bit field at bit 20, 5-bit field at bit 15
+  fixup_pulpv2_loop_setup,
+  fixup_pulpv2_loop_setupi,
+
   // Used as a sentinel, must be the last
   fixup_riscv_invalid,
   NumTargetFixupKinds = fixup_riscv_invalid - FirstTargetFixupKind

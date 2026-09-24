@@ -164,6 +164,8 @@ static void addFixup(SmallVectorImpl<MCFixup> &Fixups, uint32_t Offset,
   case RISCV::fixup_riscv_nds_branch_10:
   case RISCV::fixup_riscv_cv_hwloop_uimm12:
   case RISCV::fixup_riscv_cv_hwloop_uimm5:
+  case RISCV::fixup_pulpv2_loop_setup:
+  case RISCV::fixup_pulpv2_loop_setupi:
     PCRel = true;
   }
   Fixups.push_back(MCFixup::create(Offset, Value, Kind, PCRel));
@@ -698,6 +700,27 @@ RISCVMCCodeEmitter::getMachineOpValue(const MCInst &MI, const MCOperand &MO,
 
   if (MO.isImm())
     return MO.getImm();
+
+  if (MO.isExpr() &&
+      (MI.getOpcode() == RISCV::LOOP0setup ||
+       MI.getOpcode() == RISCV::LOOP1setup ||
+       MI.getOpcode() == RISCV::LOOP0setupi ||
+       MI.getOpcode() == RISCV::LOOP1setupi ||
+       MI.getOpcode() == RISCV::LOOP0starti ||
+       MI.getOpcode() == RISCV::LOOP1starti ||
+       MI.getOpcode() == RISCV::LOOP0endi ||
+       MI.getOpcode() == RISCV::LOOP1endi ||
+       MI.getOpcode() == RISCV::LOOP0counti ||
+       MI.getOpcode() == RISCV::LOOP1counti)) {
+    if (MI.getOpcode() == RISCV::LOOP0setupi ||
+        MI.getOpcode() == RISCV::LOOP1setupi) {
+      addFixup(Fixups, 0, MO.getExpr(), RISCV::fixup_pulpv2_loop_setupi);
+    } else {
+      addFixup(Fixups, 0, MO.getExpr(), RISCV::fixup_pulpv2_loop_setup);
+    }
+    ++MCNumFixups;
+    return 0;
+  }
 
   llvm_unreachable("Unhandled expression!");
   return 0;
