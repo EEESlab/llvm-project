@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "CGBuiltin.h"
 #include "CodeGenFunction.h"
 #include "clang/Basic/TargetBuiltins.h"
 #include "llvm/IR/IntrinsicsRISCV.h"
@@ -1076,9 +1077,226 @@ Value *CodeGenFunction::EmitRISCVCpuIs(StringRef CPUStr) {
   return Result;
 }
 
+// PULP (20/F043): the mul/mac N/RN and clip/clipu builtins, whose immediates
+// GAP9 GCC checks only after optimisation (see SemaRISCV.cpp,
+// getPulpDeferredImmArgStart, which must list the same builtins). Returns the
+// intrinsic with immediate (ImmArg) operands, the llvm.riscv.pulp.*.deferred
+// intrinsic without them, and the index of the first immediate argument; all
+// arguments from that index on are immediates.
+static bool getPulpDeferredImmIntrinsic(unsigned BuiltinID,
+                                        Intrinsic::ID &ImmID,
+                                        Intrinsic::ID &DeferredID,
+                                        unsigned &FirstImm) {
+  switch (BuiltinID) {
+  default:
+    return false;
+#define PULP_DEFERRED(NAME, FIRST)                                             \
+  case clang::RISCV::BI__builtin_pulp_##NAME:                                  \
+    ImmID = Intrinsic::riscv_pulp_##NAME;                                      \
+    DeferredID = Intrinsic::riscv_pulp_##NAME##_deferred;                      \
+    FirstImm = FIRST;                                                          \
+    return true;
+    PULP_DEFERRED(clip, 1)
+    PULP_DEFERRED(clipu, 1)
+    PULP_DEFERRED(mulsN, 2)
+    PULP_DEFERRED(muluN, 2)
+    PULP_DEFERRED(mulhhsN, 2)
+    PULP_DEFERRED(mulhhuN, 2)
+    PULP_DEFERRED(mulsRN, 2)
+    PULP_DEFERRED(muluRN, 2)
+    PULP_DEFERRED(mulhhsRN, 2)
+    PULP_DEFERRED(mulhhuRN, 2)
+    PULP_DEFERRED(macsN, 3)
+    PULP_DEFERRED(macuN, 3)
+    PULP_DEFERRED(machhsN, 3)
+    PULP_DEFERRED(machhuN, 3)
+    PULP_DEFERRED(macsRN, 3)
+    PULP_DEFERRED(macuRN, 3)
+    PULP_DEFERRED(machhsRN, 3)
+    PULP_DEFERRED(machhuRN, 3)
+#undef PULP_DEFERRED
+  }
+}
+
+// If every immediate argument is an integer constant expression, emit the
+// ImmArg intrinsic with those constants (what the generic ClangBuiltin path
+// emitted while the prototype marked them _Constant). Otherwise emit the
+// deferred intrinsic with the argument values as they are; the back end
+// checks them after optimisation.
+Value *EmitPULPDeferredImmBuiltin(CodeGenFunction &CGF, unsigned BuiltinID,
+                                  const CallExpr *E) {
+  Intrinsic::ID ImmID, DeferredID;
+  unsigned FirstImm;
+  if (!CGF.getTarget().getTriple().isRISCV() ||
+      CGF.getContext().BuiltinInfo.isAuxBuiltinID(BuiltinID) ||
+      !getPulpDeferredImmIntrinsic(BuiltinID, ImmID, DeferredID, FirstImm))
+    return nullptr;
+  ASTContext &Ctx = CGF.getContext();
+  bool AllConstant = true;
+  for (unsigned I = FirstImm, N = E->getNumArgs(); I != N; ++I)
+    AllConstant &= E->getArg(I)->isIntegerConstantExpr(Ctx);
+  SmallVector<Value *, 5> Args;
+  for (unsigned I = 0, N = E->getNumArgs(); I != N; ++I) {
+    if (AllConstant && I >= FirstImm)
+      Args.push_back(llvm::ConstantInt::get(
+          CGF.getLLVMContext(), *E->getArg(I)->getIntegerConstantExpr(Ctx)));
+    else
+      Args.push_back(CGF.EmitScalarExpr(E->getArg(I)));
+  }
+  return CGF.Builder.CreateCall(
+      CGF.CGM.getIntrinsic(AllConstant ? ImmID : DeferredID), Args);
+}
+
+// PULP: GCC's __builtin_shuffle(v, mask) / __builtin_shuffle(v1, v2, mask),
+// checked in SemaRISCV.cpp. Result lane i is lane (mask[i] mod N) of v, or
+// lane (mask[i] mod 2N) of the concatenation v1:v2 (N = number of lanes).
+// A constant mask becomes a plain shufflevector. A run-time mask on a
+// 4 x 8-bit or 2 x 16-bit vector with Xpulpv becomes pv.shuffle.{b,h} or
+// pv.shuffle2.{b,h}, which read only the low 2/1 (3/2 with two vectors) bits
+// of each mask lane, which is exactly GCC's modulo rule. Anything else becomes
+// one extractelement/insertelement per lane.
+static Value *EmitPULPBuiltinShuffle(CodeGenFunction &CGF, const CallExpr *E) {
+  CGBuilderTy &Builder = CGF.Builder;
+  unsigned NumArgs = E->getNumArgs();
+  const Expr *MaskArg = E->getArg(NumArgs - 1);
+  Value *V1 = CGF.EmitScalarExpr(E->getArg(0));
+  Value *V2 = NumArgs == 3 ? CGF.EmitScalarExpr(E->getArg(1)) : nullptr;
+  auto *VecTy = cast<llvm::FixedVectorType>(V1->getType());
+  unsigned NumElts = VecTy->getNumElements();
+  unsigned NumSrcElts = V2 ? 2 * NumElts : NumElts;
+
+  Expr::EvalResult MaskVal;
+  if (MaskArg->EvaluateAsRValue(MaskVal, CGF.getContext()) &&
+      !MaskVal.HasSideEffects && MaskVal.Val.isVector()) {
+    SmallVector<int, 16> Indices;
+    for (unsigned I = 0; I != NumElts; ++I)
+      Indices.push_back(
+          MaskVal.Val.getVectorElt(I).getInt().urem(NumSrcElts));
+    return Builder.CreateShuffleVector(
+        V1, V2 ? V2 : llvm::PoisonValue::get(VecTy), Indices);
+  }
+
+  Value *Mask = CGF.EmitScalarExpr(MaskArg);
+  unsigned EltBits = VecTy->getScalarSizeInBits();
+  if (CGF.getContext().getTargetInfo().hasFeature("xpulpv") &&
+      ((NumElts == 4 && EltBits == 8) || (NumElts == 2 && EltBits == 16))) {
+    auto *PulpTy = llvm::FixedVectorType::get(Builder.getIntNTy(EltBits),
+                                              NumElts);
+    Intrinsic::ID ID;
+    SmallVector<Value *, 3> Ops;
+    Ops.push_back(Builder.CreateBitCast(V1, PulpTy));
+    if (V2) {
+      // pv.shuffle2 rD, rs1, rs2 takes lanes with the selector bit clear from
+      // rD, so v1 goes in rD.
+      ID = NumElts == 4 ? Intrinsic::riscv_pulp_shuffle4b
+                        : Intrinsic::riscv_pulp_shuffle2h;
+      Ops.push_back(Builder.CreateBitCast(V2, PulpTy));
+    } else {
+      ID = NumElts == 4 ? Intrinsic::riscv_pulp_shuffleb
+                        : Intrinsic::riscv_pulp_shuffleh;
+    }
+    Ops.push_back(Builder.CreateBitCast(Mask, PulpTy));
+    Value *Res = Builder.CreateCall(CGF.CGM.getIntrinsic(ID), Ops);
+    return Builder.CreateBitCast(Res, VecTy);
+  }
+
+  Value *Src = V1;
+  if (V2) {
+    SmallVector<int, 32> Concat;
+    for (unsigned I = 0; I != NumSrcElts; ++I)
+      Concat.push_back(I);
+    Src = Builder.CreateShuffleVector(V1, V2, Concat);
+  }
+  Value *Res = llvm::PoisonValue::get(VecTy);
+  for (unsigned I = 0; I != NumElts; ++I) {
+    // Reduce in the mask lane's own type (lanes may be wider than 32 bits),
+    // then narrow to i32. If the lane cannot hold NumSrcElts, every lane value
+    // is already below it (N is a power of two for GCC vectors).
+    Value *Idx = Builder.CreateExtractElement(Mask, I);
+    unsigned LaneBits = Idx->getType()->getIntegerBitWidth();
+    if (LaneBits >= 64 || NumSrcElts < (uint64_t(1) << LaneBits))
+      Idx = Builder.CreateURem(
+          Idx, llvm::ConstantInt::get(Idx->getType(), NumSrcElts));
+    Idx = Builder.CreateZExtOrTrunc(Idx, CGF.Int32Ty);
+    Res = Builder.CreateInsertElement(Res, Builder.CreateExtractElement(Src, Idx),
+                                      I);
+  }
+  return Res;
+}
+
 Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
                                              const CallExpr *E,
                                              ReturnValueSlot ReturnValue) {
+  if (BuiltinID == RISCV::BI__builtin_shuffle)
+    return EmitPULPBuiltinShuffle(*this, E);
+
+  // GAP9 half-precision absolute value (task 20/F041): clear the sign bit of
+  // each 16-bit lane and nothing else (GCC: fabs.h, fabs.ah, vfabs.h,
+  // vfabs.ah; no FP exception, NaN payloads kept).
+  //  - f16abs: generic llvm.fabs.f16, selected as fabs.h (Zhinx).
+  //  - f16abs2: the pair is one 32-bit register; AND it with 0x7fff7fff
+  //    (bits 15 and 31 are the two sign bits). InstCombine may refold this
+  //    into llvm.fabs.f16 on an extracted lane, which is fine (fabs.h).
+  //  - f16altabs, f16altabs2: p.bclr of bit 15 (and of bit 31 for the pair)
+  //    through the Xpulpv bclr intrinsic, which InstCombine cannot see
+  //    through. Never llvm.fabs.bf16 nor a plain AND (InstCombine narrows an
+  //    AND on an extracted lane to i16 and turns it into llvm.fabs.bf16):
+  //    LLVM 20 legalizes a bfloat fabs through float and __truncsfbf2, which
+  //    quiets signalling NaNs and is missing from GAP9's libgcc (fixed
+  //    upstream after LLVM 20 by 11571a005a38).
+  switch (BuiltinID) {
+  case RISCV::BI__builtin_pulp_f16abs:
+    return emitBuiltinWithOneOverloadedType<1>(*this, E, Intrinsic::fabs);
+  case RISCV::BI__builtin_pulp_f16abs2: {
+    Value *Pair = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int32Ty);
+    Value *Abs = Builder.CreateAnd(Pair, Builder.getInt32(0x7fff7fff));
+    return Builder.CreateBitCast(Abs, ConvertType(E->getType()));
+  }
+  case RISCV::BI__builtin_pulp_f16altabs2: {
+    Function *BClr = CGM.getIntrinsic(Intrinsic::riscv_pulp_bclr);
+    Value *Pair = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int32Ty);
+    Value *Lo = Builder.CreateCall(BClr, {Pair, Builder.getInt32(0xffff7fff)});
+    Value *Abs = Builder.CreateCall(BClr, {Lo, Builder.getInt32(0x7fffffff)});
+    return Builder.CreateBitCast(Abs, ConvertType(E->getType()));
+  }
+  case RISCV::BI__builtin_pulp_f16altabs: {
+    Value *Bits = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int16Ty);
+    Value *Abs = Builder.CreateCall(
+        CGM.getIntrinsic(Intrinsic::riscv_pulp_bclr),
+        {Builder.CreateZExt(Bits, Int32Ty), Builder.getInt32(0xffff7fff)});
+    return Builder.CreateBitCast(Builder.CreateTrunc(Abs, Int16Ty),
+                                 ConvertType(E->getType()));
+  }
+  // GAP9 packed half <-> packed short conversions (task 20/F049): GCC's
+  // vfcvt.x.h, vfcvt.xu.h, vfcvt.h.x, vfcvt.h.xu, per lane, rounding with
+  // frm. Generic IR, so they work before native vfcvt selection exists:
+  //  - to int: llvm.rint (frm; the default environment is round to nearest
+  //    even), then the saturating llvm.fpto[su]i.sat, whose NaN result (0) is
+  //    replaced by the instruction's (32767 / 65535).
+  //  - to half: sitofp / uitofp of the 16-bit lanes.
+  case RISCV::BI__builtin_pulp_v2hftov2hi:
+  case RISCV::BI__builtin_pulp_v2hftov2hi_u: {
+    bool IsSigned = BuiltinID == RISCV::BI__builtin_pulp_v2hftov2hi;
+    Value *X = EmitScalarExpr(E->getArg(0));
+    llvm::Type *ResTy = ConvertType(E->getType());
+    Value *R = Builder.CreateUnaryIntrinsic(Intrinsic::rint, X);
+    Value *Sat = Builder.CreateIntrinsic(
+        IsSigned ? Intrinsic::fptosi_sat : Intrinsic::fptoui_sat,
+        {ResTy, X->getType()}, {R});
+    Value *IsNaN = Builder.CreateFCmpUNO(X, X);
+    Value *NaNRes = llvm::ConstantInt::get(
+        ResTy, IsSigned ? APInt::getSignedMaxValue(16) : APInt::getMaxValue(16));
+    return Builder.CreateSelect(IsNaN, NaNRes, Sat);
+  }
+  case RISCV::BI__builtin_pulp_v2hitov2hf:
+    return Builder.CreateSIToFP(EmitScalarExpr(E->getArg(0)),
+                                ConvertType(E->getType()));
+  case RISCV::BI__builtin_pulp_v2hitov2hf_u:
+    return Builder.CreateUIToFP(EmitScalarExpr(E->getArg(0)),
+                                ConvertType(E->getType()));
+  default:
+    break;
+  }
 
   if (BuiltinID == Builtin::BI__builtin_cpu_supports)
     return EmitRISCVCpuSupports(E);

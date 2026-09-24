@@ -72,6 +72,13 @@ llvm::Value *emitBuiltinWithOneOverloadedType(clang::CodeGen::CodeGenFunction &C
   return CGF.Builder.CreateCall(F, Args, Name);
 }
 
+// PULP (20/F043): the mul/mac N/RN and clip/clipu builtins whose immediates
+// are checked after optimisation (TargetBuiltins/RISCV.cpp). Returns null
+// for every other builtin.
+llvm::Value *EmitPULPDeferredImmBuiltin(clang::CodeGen::CodeGenFunction &CGF,
+                                        unsigned BuiltinID,
+                                        const clang::CallExpr *E);
+
 llvm::Value *emitUnaryMaybeConstrainedFPBuiltin(clang::CodeGen::CodeGenFunction &CGF,
                                                 const clang::CallExpr *E,
                                                 unsigned IntrinsicID,

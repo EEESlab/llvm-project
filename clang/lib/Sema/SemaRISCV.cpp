@@ -569,6 +569,95 @@ static bool CheckInvalidVLENandLMUL(const TargetInfo &TI,
   return false;
 }
 
+// PULP: GCC's __builtin_shuffle(v, mask) and __builtin_shuffle(v1, v2, mask).
+// As in GCC, v1 and v2 are vectors of the same type, mask is an integer vector
+// with as many elements as v1, each the size of an element of v1, and the
+// result has the type of v1. The mask may be a run-time value; CodeGen takes
+// its elements modulo N (one vector) or 2N (two vectors).
+static bool CheckPULPBuiltinShuffle(Sema &S, CallExpr *TheCall) {
+  if (S.checkArgCountRange(TheCall, 2, 3))
+    return true;
+  unsigned NumArgs = TheCall->getNumArgs();
+  for (unsigned I = 0; I != NumArgs; ++I) {
+    ExprResult Arg = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(I));
+    if (Arg.isInvalid())
+      return true;
+    TheCall->setArg(I, Arg.get());
+  }
+  ASTContext &Ctx = S.getASTContext();
+  Expr *VecArg = TheCall->getArg(0);
+  Expr *MaskArg = TheCall->getArg(NumArgs - 1);
+  QualType VecTy = VecArg->getType().getUnqualifiedType();
+  const auto *VT = VecTy->getAs<VectorType>();
+  // GCC vectors only (vector_size / ext_vector_type), as in GCC; not the
+  // RVV fixed-length types or boolean vectors.
+  if (!VT || VT->getVectorKind() != VectorKind::Generic ||
+      VecTy->isExtVectorBoolType())
+    return S.Diag(VecArg->getBeginLoc(),
+                  diag::err_riscv_builtin_shuffle_operands)
+           << 0 << VecTy << VecArg->getSourceRange();
+  if (NumArgs == 3) {
+    Expr *Vec2Arg = TheCall->getArg(1);
+    if (!Ctx.hasSameUnqualifiedType(VecTy, Vec2Arg->getType()))
+      return S.Diag(Vec2Arg->getBeginLoc(),
+                    diag::err_riscv_builtin_shuffle_operands)
+             << 1 << VecTy << Vec2Arg->getType() << Vec2Arg->getSourceRange();
+  }
+  QualType MaskTy = MaskArg->getType();
+  const auto *MT = MaskTy->getAs<VectorType>();
+  if (!MT || MT->getVectorKind() != VectorKind::Generic ||
+      MaskTy->isExtVectorBoolType() ||
+      !MT->getElementType()->isIntegerType())
+    return S.Diag(MaskArg->getBeginLoc(),
+                  diag::err_riscv_builtin_shuffle_operands)
+           << 2 << MaskTy << MaskArg->getSourceRange();
+  if (MT->getNumElements() != VT->getNumElements())
+    return S.Diag(MaskArg->getBeginLoc(),
+                  diag::err_riscv_builtin_shuffle_operands)
+           << 3 << MT->getNumElements() << VT->getNumElements()
+           << MaskArg->getSourceRange();
+  uint64_t MaskEltBits = Ctx.getTypeSize(MT->getElementType());
+  uint64_t VecEltBits = Ctx.getTypeSize(VT->getElementType());
+  if (MaskEltBits != VecEltBits)
+    return S.Diag(MaskArg->getBeginLoc(),
+                  diag::err_riscv_builtin_shuffle_operands)
+           << 4 << MaskEltBits << VecEltBits << MaskArg->getSourceRange();
+  TheCall->setType(VecTy);
+  return false;
+}
+
+// PULP (20/F043): index of the first immediate argument of the builtins whose
+// immediates GAP9 GCC checks only after optimisation (all following arguments
+// are immediates too), or 0 for any other builtin. Must match
+// getPulpDeferredImmIntrinsic in clang/lib/CodeGen/CGBuiltin.cpp.
+static unsigned getPulpDeferredImmArgStart(unsigned BuiltinID) {
+  switch (BuiltinID) {
+  default:
+    return 0;
+  case RISCV::BI__builtin_pulp_clip:
+  case RISCV::BI__builtin_pulp_clipu:
+    return 1;
+  case RISCV::BI__builtin_pulp_mulsN:
+  case RISCV::BI__builtin_pulp_muluN:
+  case RISCV::BI__builtin_pulp_mulhhsN:
+  case RISCV::BI__builtin_pulp_mulhhuN:
+  case RISCV::BI__builtin_pulp_mulsRN:
+  case RISCV::BI__builtin_pulp_muluRN:
+  case RISCV::BI__builtin_pulp_mulhhsRN:
+  case RISCV::BI__builtin_pulp_mulhhuRN:
+    return 2;
+  case RISCV::BI__builtin_pulp_macsN:
+  case RISCV::BI__builtin_pulp_macuN:
+  case RISCV::BI__builtin_pulp_machhsN:
+  case RISCV::BI__builtin_pulp_machhuN:
+  case RISCV::BI__builtin_pulp_macsRN:
+  case RISCV::BI__builtin_pulp_macuRN:
+  case RISCV::BI__builtin_pulp_machhsRN:
+  case RISCV::BI__builtin_pulp_machhuRN:
+    return 3;
+  }
+}
+
 bool SemaRISCV::CheckBuiltinFunctionCall(const TargetInfo &TI,
                                          unsigned BuiltinID,
                                          CallExpr *TheCall) {
@@ -587,6 +676,9 @@ bool SemaRISCV::CheckBuiltinFunctionCall(const TargetInfo &TI,
                     diag::err_riscv_builtin_requires_extension)
                << /* IsExtension */ true << TheCall->getSourceRange() << RF;
   }
+
+  if (BuiltinID == RISCV::BI__builtin_shuffle)
+    return CheckPULPBuiltinShuffle(SemaRef, TheCall);
 
   // vmulh.vv, vmulh.vx, vmulhu.vv, vmulhu.vx, vmulhsu.vv, vmulhsu.vx,
   // vsmul.vv, vsmul.vx are not included for EEW=64 in Zve64*.
@@ -713,6 +805,59 @@ bool SemaRISCV::CheckBuiltinFunctionCall(const TargetInfo &TI,
   case RISCV::BI__builtin_riscv_cv_simd_subrotmj:
     return SemaRef.BuiltinConstantArgRange(TheCall, 2, 0, 3);
   }
+  // PULP (20/F043): GAP9 GCC checks the normalisation/rounding immediates of
+  // __builtin_pulp_{mul,mac}{s,u,hhs,hhu}[R]N and the clip/clipu bounds only
+  // after optimisation, so it accepts e.g. `int n = 10; mulsN(x, y, n)` or a
+  // bound that inlining makes constant, and rejects a true run-time value.
+  // When every such argument is an integer constant expression the checks
+  // below run unchanged. Otherwise they are left to the back end
+  // (RISCVISelLowering, llvm.riscv.pulp.*.deferred), which applies the same
+  // rules to the value after optimisation.
+  if (unsigned FirstImm = getPulpDeferredImmArgStart(BuiltinID)) {
+    for (unsigned I = FirstImm, E = TheCall->getNumArgs(); I != E; ++I) {
+      const Expr *Arg = TheCall->getArg(I);
+      if (Arg->isTypeDependent() || Arg->isValueDependent() ||
+          !Arg->isIntegerConstantExpr(Context))
+        return false;
+    }
+  }
+  auto ArgValue = [&](int ArgNum) -> int {
+    llvm::APSInt Result;
+    if (SemaRef.BuiltinConstantArg(TheCall, ArgNum, Result)) {
+      llvm_unreachable("pulp intrinsic call expects a constant argument");
+    }
+    // Arg value is going to be passed to BuiltinConstantArgRange
+    // that takes int args, let's narrow it here...
+    return static_cast<int>(Result.getSExtValue());
+  };
+  // Clip bounds: as GAP9 GCC requires, the bounds must be Min = -2^(N-1)
+  // (signed) or Min = 0 (unsigned) and Max = 2^(N-1)-1, with 1 <= N <= 30.
+  // p.clip/p.clipu encode only N (from Max), so mismatched bounds would be
+  // silently ignored, and N = 32 (INT_MIN/INT_MAX) does not fit the 5-bit
+  // field. GCC also rejects N = 31; mirror it exactly.
+  auto CheckPulpClipBounds = [&](bool Signed) -> bool {
+    llvm::APSInt Lo, Hi;
+    if (SemaRef.BuiltinConstantArg(TheCall, 1, Lo) ||
+        SemaRef.BuiltinConstantArg(TheCall, 2, Hi))
+      return true;
+    int64_t L = Lo.getSExtValue(), H = Hi.getSExtValue();
+    if (H >= 0 && H <= (INT64_C(1) << 29) - 1 && llvm::isPowerOf2_64(H + 1) &&
+        L == (Signed ? -(H + 1) : 0))
+      return false;
+    return Diag(TheCall->getBeginLoc(), diag::err_riscv_pulp_builtin_clip_bounds)
+           << Signed << L << H
+           << SourceRange(TheCall->getArg(1)->getBeginLoc(),
+                          TheCall->getArg(2)->getEndLoc());
+  };
+  // Indicate, if present, the position of well-known immediate arguments.
+  std::optional<int> RoundArgNum;
+  std::optional<int> NormArgNum;
+  std::optional<int> NegPow2ArgNum;
+  std::optional<int> Pow2ComplArgNum;
+  std::optional<int> MaskArgNum;
+  std::optional<int> NegMaskArgNum;
+  // For intrinsics which take an immediate value as part of the instruction,
+  // range check them here.
 
   auto CheckVSetVL = [&](unsigned SEWOffset, unsigned LMULOffset) -> bool {
     const FunctionDecl *FD = SemaRef.getCurFunctionDecl();
@@ -1518,7 +1663,7 @@ bool SemaRISCV::CheckBuiltinFunctionCall(const TargetInfo &TI,
   case RISCVVector::BI__builtin_rvv_sf_vfnrclip_xu_f_qf_rm_mu:
     return SemaRef.BuiltinConstantArgRange(TheCall, 4, 0, 4);
   case RISCV::BI__builtin_riscv_ntl_load:
-  case RISCV::BI__builtin_riscv_ntl_store:
+  case RISCV::BI__builtin_riscv_ntl_store: {
     DeclRefExpr *DRE =
         cast<DeclRefExpr>(TheCall->getCallee()->IgnoreParenCasts());
     assert((BuiltinID == RISCV::BI__builtin_riscv_ntl_store ||
@@ -1581,6 +1726,126 @@ bool SemaRISCV::CheckBuiltinFunctionCall(const TargetInfo &TI,
     TheCall->setArg(1, ValArg.get());
     TheCall->setType(Context.VoidTy);
     return false;
+  }
+  case RISCV::BI__builtin_pulp_addRN:
+  case RISCV::BI__builtin_pulp_adduRN:
+  case RISCV::BI__builtin_pulp_subRN:
+  case RISCV::BI__builtin_pulp_subuRN:
+  case RISCV::BI__builtin_pulp_mulhhsRN:
+  case RISCV::BI__builtin_pulp_mulhhuRN:
+  case RISCV::BI__builtin_pulp_mulsRN:
+  case RISCV::BI__builtin_pulp_mulfsRN: // 20/F037: GAP9 aliases of mulsRN/muluRN
+  case RISCV::BI__builtin_pulp_mulfuRN:
+  case RISCV::BI__builtin_pulp_muluRN: RoundArgNum = 3; LLVM_FALLTHROUGH;
+  case RISCV::BI__builtin_pulp_addN:
+  case RISCV::BI__builtin_pulp_adduN:
+  case RISCV::BI__builtin_pulp_subN:
+  case RISCV::BI__builtin_pulp_subuN:
+  case RISCV::BI__builtin_pulp_mulsN:
+  case RISCV::BI__builtin_pulp_muluN:
+  case RISCV::BI__builtin_pulp_mulhhsN:
+  case RISCV::BI__builtin_pulp_mulfsN: // 20/F037: GAP9 aliases of mulsN/muluN
+  case RISCV::BI__builtin_pulp_mulfuN:
+  case RISCV::BI__builtin_pulp_mulhhuN: NormArgNum = 2; break;
+  case RISCV::BI__builtin_pulp_machhsRN:
+  case RISCV::BI__builtin_pulp_machhuRN:
+  case RISCV::BI__builtin_pulp_macsRN:
+  case RISCV::BI__builtin_pulp_macfsRN: // 20/F037: GAP9 aliases of macsRN/macuRN
+  case RISCV::BI__builtin_pulp_macfuRN:
+  case RISCV::BI__builtin_pulp_macuRN: RoundArgNum = 4; LLVM_FALLTHROUGH;
+  case RISCV::BI__builtin_pulp_machhsN:
+  case RISCV::BI__builtin_pulp_machhuN:
+  case RISCV::BI__builtin_pulp_macsN:
+  case RISCV::BI__builtin_pulp_macfsN: // 20/F037: GAP9 aliases of macsN/macuN
+  case RISCV::BI__builtin_pulp_macfuN:
+  case RISCV::BI__builtin_pulp_macuN: NormArgNum = 3; break;
+  case RISCV::BI__builtin_pulp_bset: MaskArgNum = 1; break;
+  case RISCV::BI__builtin_pulp_bclr: NegMaskArgNum = 1; break;
+  case RISCV::BI__builtin_pulp_binsert: NegMaskArgNum = 1; MaskArgNum = 3;
+    if (SemaRef.BuiltinConstantArgRange(TheCall, 4, 0, 31))
+      return true;
+    break;
+  case RISCV::BI__builtin_pulp_clip: NegPow2ArgNum = 1; Pow2ComplArgNum = 2;
+    if (CheckPulpClipBounds(/*Signed=*/true))
+      return true;
+    break;
+  case RISCV::BI__builtin_pulp_clipu: Pow2ComplArgNum = 2;
+    if (SemaRef.BuiltinConstantArgRange(TheCall, 1, 0, 0) ||
+        CheckPulpClipBounds(/*Signed=*/false))
+      return true;
+    break;
+  // Bit extract: size >= 1 and size + offset <= 32 (as GAP9 GCC requires)
+  case RISCV::BI__builtin_pulp_bextract:
+  case RISCV::BI__builtin_pulp_bextractu:
+    if (SemaRef.BuiltinConstantArgRange(TheCall, 1, 1, 32) ||
+        SemaRef.BuiltinConstantArgRange(TheCall, 2, 0, 32))
+      return true;
+    if (ArgValue(1) + ArgValue(2) > 32)
+      return Diag(TheCall->getBeginLoc(),
+                  diag::err_riscv_pulp_builtin_bextract_range);
+    break;
+  // Special purpose registers: register id in range [0..4091]
+  case RISCV::BI__builtin_pulp_read_then_spr_bit_clr:
+  case RISCV::BI__builtin_pulp_read_then_spr_bit_set:
+  case RISCV::BI__builtin_pulp_spr_bit_clr:
+  case RISCV::BI__builtin_pulp_spr_bit_set:
+    if (SemaRef.BuiltinConstantArgRange(TheCall, 1, 0, 31))
+      return true;
+    LLVM_FALLTHROUGH;
+  case RISCV::BI__builtin_pulp_spr_read:
+  case RISCV::BI__builtin_pulp_spr_read_vol:
+  case RISCV::BI__builtin_pulp_spr_write:
+    return SemaRef.BuiltinConstantArgRange(TheCall, 0, 0, 4091);
+  }
+  // Arg checks
+  if (NormArgNum) {
+    // Check normalization factor: must be an immediate in range [0..31]
+    if (SemaRef.BuiltinConstantArgRange(TheCall, *NormArgNum, 0, 31))
+      return true;
+    if (RoundArgNum) {
+      auto norm = ArgValue(*NormArgNum);
+      auto round = 1u << (norm >= 1 ? norm - 1 : 0);
+      // Check rounding factor: must be an immediate equal to 2^(n-1)
+      // where n is the normalization factor
+      if(SemaRef.BuiltinConstantArgRange(TheCall, *RoundArgNum, round, round))
+        return true;
+    }
+  }
+  if(NegPow2ArgNum) {
+    auto n = *NegPow2ArgNum;
+    llvm::APSInt Result;
+    if (SemaRef.BuiltinConstantArg(TheCall, n, Result))
+      return true;
+    if(!llvm::isPowerOf2_32(-ArgValue(n)))
+      return Diag(TheCall->getBeginLoc(), diag::err_riscv_pulp_builtin_negpow2)
+             << TheCall->getArg(n)->getSourceRange();
+  }
+  if(Pow2ComplArgNum) {
+    auto n = *Pow2ComplArgNum;
+    llvm::APSInt Result;
+    if (SemaRef.BuiltinConstantArg(TheCall, n, Result))
+      return true;
+    if(!llvm::isPowerOf2_32(ArgValue(n) + 1))
+      return Diag(TheCall->getBeginLoc(), diag::err_riscv_pulp_builtin_pow2complement)
+             << TheCall->getArg(n)->getSourceRange();
+  }
+  if(MaskArgNum) {
+    auto n = *MaskArgNum;
+    llvm::APSInt Result;
+    if (SemaRef.BuiltinConstantArg(TheCall, n, Result))
+      return true;
+    if(!llvm::isShiftedMask_32(ArgValue(n)))
+      return Diag(TheCall->getBeginLoc(), diag::err_riscv_pulp_builtin_shiftedmask)
+             << TheCall->getArg(n)->getSourceRange();
+  }
+  if(NegMaskArgNum) {
+    auto n = *NegMaskArgNum;
+    llvm::APSInt Result;
+    if (SemaRef.BuiltinConstantArg(TheCall, n, Result))
+      return true;
+    if(!llvm::isShiftedMask_32(~ArgValue(n)))
+      return Diag(TheCall->getBeginLoc(), diag::err_riscv_pulp_builtin_negshiftedmask)
+             << TheCall->getArg(n)->getSourceRange();
   }
 
   return false;

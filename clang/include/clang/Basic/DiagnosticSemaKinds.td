@@ -11505,6 +11505,28 @@ def note_neon_vector_initializer_non_portable_q : Note<
   "constants">;
 def err_systemz_invalid_tabort_code : Error<
   "invalid transaction abort code">;
+def err_riscv_builtin_shuffle_operands : Error<
+  "%select{arguments to __builtin_shuffle must be vectors (got %1)|"
+  "vector arguments to __builtin_shuffle must have the same type (got %1 and %2)|"
+  "mask argument to __builtin_shuffle must be an integer vector (got %1)|"
+  "mask of __builtin_shuffle must have as many elements as the vector (%1 vs %2)|"
+  "mask elements of __builtin_shuffle must have the size of the vector elements "
+  "(%1 vs %2 bits)}0">;
+def err_riscv_pulp_builtin_bextract_range : Error<
+  "size and offset arguments must be such that size + offset <= 32">;
+def err_riscv_pulp_builtin_clip_bounds : Error<
+  "bounds must be %select{0|-2^(N-1)}0 and 2^(N-1)-1 with 1 <= N <= 30 "
+  "(got %1 and %2)">;
+def err_riscv_pulp_builtin_negpow2 : Error<
+  "argument should be a negative power of 2">;
+def err_riscv_pulp_builtin_pow2complement : Error<
+  "argument should be a power of 2 minus 1">;
+def err_riscv_pulp_builtin_shiftedmask : Error<
+  "argument should be a shifted bit mask (a non-empty sequence of ones with "
+  "the remainder zero)">;
+def err_riscv_pulp_builtin_negshiftedmask : Error<
+  "argument should be a negated shifted bit mask (negation of a non-empty "
+  "sequence of ones with the remainder zero)">;
 def err_64_bit_builtin_32_bit_tgt : Error<
   "this builtin is only available on 64-bit targets">;
 def err_32_bit_builtin_64_bit_tgt : Error<

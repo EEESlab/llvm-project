@@ -6992,6 +6992,10 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
   // can move this up to the beginning of the function.
   checkTargetFeatures(E, FD);
 
+  // PULP (20/F043): must come before the generic ClangBuiltin path below.
+  if (Value *V = EmitPULPDeferredImmBuiltin(*this, BuiltinID, E))
+    return RValue::get(V);
+
   if (unsigned VectorWidth = getContext().BuiltinInfo.getRequiredVectorWidth(BuiltinID))
     LargestVectorWidth = std::max(LargestVectorWidth, VectorWidth);
 
