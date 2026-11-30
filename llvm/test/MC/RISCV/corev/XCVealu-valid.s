@@ -688,3 +688,23 @@ cv.slti.d t4, t3, 15
 # CHECK-INSTR: cv.slti.d t4, t3, 15
 # CHECK-ENCODING: [0x9b,0x2e,0xfe,0x30]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.sltiu.d a0, a2, 5
+# CHECK-INSTR: cv.sltiu.d a0, a2, 5
+# CHECK-ENCODING: [0x1b,0x35,0x56,0x30]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.sltiu.d ra, tp, 5
+# CHECK-INSTR: cv.sltiu.d ra, tp, 5
+# CHECK-ENCODING: [0x9b,0x30,0x52,0x30]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.sltiu.d t5, zero, -16
+# CHECK-INSTR: cv.sltiu.d t5, zero, -16
+# CHECK-ENCODING: [0x1b,0x3f,0x00,0x31]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.sltiu.d t4, t3, 15
+# CHECK-INSTR: cv.sltiu.d t4, t3, 15
+# CHECK-ENCODING: [0x9b,0x3e,0xfe,0x30]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}

@@ -2695,16 +2695,18 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
                                Node->getOperand(1));
     SDValue Op1Lo = Node->getOperand(2);
     SDValue Op1Hi = Node->getOperand(3);
-    if (Opcode == RISCVISD::SLTD && isa<ConstantSDNode>(Op1Lo) &&
-        isa<ConstantSDNode>(Op1Hi) &&
+    if ((Opcode == RISCVISD::SLTD || Opcode == RISCVISD::SLTUD) &&
+        isa<ConstantSDNode>(Op1Lo) && isa<ConstantSDNode>(Op1Hi) &&
         isInt<5>(cast<ConstantSDNode>(Op1Lo)->getSExtValue()) &&
         cast<ConstantSDNode>(Op1Hi)->getSExtValue() ==
             (cast<ConstantSDNode>(Op1Lo)->getSExtValue() < 0 ? -1 : 0)) {
       // A compare with a constant the 5-bit signed immediate holds:
-      // cv.slti.d. The constant is a pair: its low word in [-16, 15] and its
-      // high word the sign of the low one.
+      // cv.slti.d, cv.sltiu.d. The constant is a pair: its low word in
+      // [-16, 15] and its high word the sign of the low one.
+      unsigned Opc =
+          Opcode == RISCVISD::SLTD ? RISCV::CV_SLTI_D : RISCV::CV_SLTIU_D;
       ReplaceNode(Node, CurDAG->getMachineNode(
-                            RISCV::CV_SLTI_D, DL, MVT::i32, Op0,
+                            Opc, DL, MVT::i32, Op0,
                             CurDAG->getSignedTargetConstant(
                                 cast<ConstantSDNode>(Op1Lo)->getSExtValue(),
                                 DL, MVT::i32)));

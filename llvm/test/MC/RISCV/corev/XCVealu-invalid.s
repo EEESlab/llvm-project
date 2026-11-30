@@ -537,3 +537,21 @@ cv.slti.d a0, a2
 
 cv.slti.d a0, a2, 5, 6
 # CHECK-ERROR: :[[@LINE-1]]:22: error: invalid operand for instruction
+
+cv.sltiu.d a0, a3, 5
+# CHECK-ERROR: :[[@LINE-1]]:16: error: register must be even
+
+cv.sltiu.d a0, a2, 16
+# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [-16, 15]
+
+cv.sltiu.d a0, a2, -17
+# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [-16, 15]
+
+cv.sltiu.d a0, a2, a4
+# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [-16, 15]
+
+cv.sltiu.d a0, a2
+# CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
+
+cv.sltiu.d a0, a2, 5, 6
+# CHECK-ERROR: :[[@LINE-1]]:23: error: invalid operand for instruction

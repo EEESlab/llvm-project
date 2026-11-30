@@ -2092,4 +2092,78 @@ f:
   ret i32 2
 }
 
+; C on unsigned long long: a < 5, a > 5 (the inverted a < 6), a < -5 (the
+; immediate sign extended: a huge unsigned constant), a < 16 (the pair).
+define i32 @ult_i64_imm(i64 %a) {
+; XCVEALU-LABEL: ult_i64_imm:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.sltiu.d a0, a0, 5
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: ult_i64_imm:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    sltiu a0, a0, 5
+; RV32I-NEXT:    seqz a1, a1
+; RV32I-NEXT:    and a0, a1, a0
+; RV32I-NEXT:    ret
+  %c = icmp ult i64 %a, 5
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
+define i32 @ugt_i64_imm(i64 %a) {
+; XCVEALU-LABEL: ugt_i64_imm:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.sltiu.d a0, a0, 6
+; XCVEALU-NEXT:    xori a0, a0, 1
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: ugt_i64_imm:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    sltiu a0, a0, 6
+; RV32I-NEXT:    snez a1, a1
+; RV32I-NEXT:    xori a0, a0, 1
+; RV32I-NEXT:    or a0, a0, a1
+; RV32I-NEXT:    ret
+  %c = icmp ugt i64 %a, 5
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
+define i32 @ult_i64_imm_neg(i64 %a) {
+; XCVEALU-LABEL: ult_i64_imm_neg:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.sltiu.d a0, a0, -5
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: ult_i64_imm_neg:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    sltiu a1, a1, -1
+; RV32I-NEXT:    sltiu a0, a0, -5
+; RV32I-NEXT:    or a0, a0, a1
+; RV32I-NEXT:    ret
+  %c = icmp ult i64 %a, -5
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
+define i32 @ult_i64_imm_out(i64 %a) {
+; XCVEALU-LABEL: ult_i64_imm_out:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    li a2, 16
+; XCVEALU-NEXT:    li a3, 0
+; XCVEALU-NEXT:    cv.sltu.d a0, a0, a2
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: ult_i64_imm_out:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    sltiu a0, a0, 16
+; RV32I-NEXT:    seqz a1, a1
+; RV32I-NEXT:    and a0, a1, a0
+; RV32I-NEXT:    ret
+  %c = icmp ult i64 %a, 16
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
 declare i64 @llvm.ctpop.i64(i64)
