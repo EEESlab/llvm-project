@@ -424,15 +424,12 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
 
   setOperationAction({ISD::SDIVREM, ISD::UDIVREM}, XLenVT, Expand);
 
-  // On RV32, the P extension has a WMUL(U) instruction we can use for
-  // (S/U)MUL_LOHI, and XCVealu a cv.mulu.d for UMUL_LOHI.
+  // On RV32, the P extension has a WMUL(U) instruction and XCVealu a
+  // cv.mul{s,u}.d we can use for (S/U)MUL_LOHI.
   // FIXME: Does P imply Zmmul?
-  if (!Subtarget.hasStdExtP() || !Subtarget.hasStdExtZmmul() ||
-      Subtarget.is64Bit())
-    setOperationAction(ISD::SMUL_LOHI, XLenVT, Expand);
   if ((!Subtarget.hasStdExtP() && !Subtarget.hasVendorXCVealu()) ||
       !Subtarget.hasStdExtZmmul() || Subtarget.is64Bit())
-    setOperationAction(ISD::UMUL_LOHI, XLenVT, Expand);
+    setOperationAction({ISD::SMUL_LOHI, ISD::UMUL_LOHI}, XLenVT, Expand);
 
   setOperationAction({ISD::SHL_PARTS, ISD::SRL_PARTS, ISD::SRA_PARTS}, XLenVT,
                      Custom);
@@ -15652,10 +15649,11 @@ void RISCVTargetLowering::ReplaceNodeResults(SDNode *N,
         R = DAG.getNode(ISD::TRUNCATE, DL, XLenVT, R);
         SDValue Lo, Hi;
         // The widening multiply node where there is an instruction for it:
-        // all three with P, the unsigned one (cv.mulu.d) with XCVealu.
+        // all three with P, the signed and unsigned ones (cv.muls.d,
+        // cv.mulu.d) with XCVealu, not the mixed one.
         if (!Subtarget.is64Bit() &&
             (Subtarget.hasStdExtP() || (Subtarget.hasVendorXCVealu() &&
-                                        LoHiOpc == ISD::UMUL_LOHI))) {
+                                        LoHiOpc != RISCVISD::WMULSU))) {
           SDVTList VTs = DAG.getVTList(MVT::i32, MVT::i32);
           Lo = DAG.getNode(LoHiOpc, DL, VTs, L, R);
           Hi = Lo.getValue(1);

@@ -190,6 +190,8 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
                    Sched<[]>;
   def CV_MULU_D : CVInstEaluRR<0b0111001, 0b101, "cv.mulu.d", Commutable=1,
                                Rs=GPR>, Sched<[]>;
+  def CV_MULS_D : CVInstEaluRR<0b0111001, 0b100, "cv.muls.d", Commutable=1,
+                               Rs=GPR>, Sched<[]>;
 } // Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV"
 
 //===----------------------------------------------------------------------===//
@@ -216,9 +218,10 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 // amount pair), an add/xor/or/and of a constant in [-16, 15] to CV_ADDI_D/
 // CV_XORI_D/CV_ORI_D/CV_ANDI_D from the ADDD/XORD/ORD/ANDD node (the constant
 // is the pair itself), a compare with such a constant to CV_SLTI_D/CV_SLTIU_D
-// from the SLTD/SLTUD node. The unsigned 32x32->64 multiply is the standard
-// ISD::UMUL_LOHI node, legal on RV32 with the extension and selected to
-// CV_MULU_D as the P extension selects it to WMULU.
+// from the SLTD/SLTUD node. The 32x32->64 multiplies are the standard
+// ISD::UMUL_LOHI/SMUL_LOHI nodes, legal on RV32 with the extension and
+// selected to CV_MULU_D/CV_MULS_D as the P extension selects them to
+// WMULU/WMUL.
 // CV_EXTWS_D and CV_EXTWZ_D have no selection: the default expansion of a
 // 64-bit extension of a word is already one instruction (the high word is a
 // srai, or zero).

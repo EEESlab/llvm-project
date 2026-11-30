@@ -1449,10 +1449,9 @@ define i64 @sext_i16_i64_mul(i32 %a, i32 %b) {
 ; XCVEALU:       # %bb.0:
 ; XCVEALU-NEXT:    slli a0, a0, 16
 ; XCVEALU-NEXT:    slli a1, a1, 16
-; XCVEALU-NEXT:    srai a2, a0, 16
+; XCVEALU-NEXT:    srai a0, a0, 16
 ; XCVEALU-NEXT:    srai a1, a1, 16
-; XCVEALU-NEXT:    mul a0, a2, a1
-; XCVEALU-NEXT:    mulh a1, a2, a1
+; XCVEALU-NEXT:    cv.muls.d a0, a0, a1
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: sext_i16_i64_mul:
@@ -2224,6 +2223,70 @@ define i64 @umul_i64_wide(i64 %a, i32 %b) {
 ; RV32I-NEXT:    ret
   %eb = zext i32 %b to i64
   %r = mul i64 %a, %eb
+  ret i64 %r
+}
+
+; C: (long long)a * b on two int, the product accumulated on a 64-bit value,
+; and a mixed product (one factor sign extended, one zero extended: no
+; instruction, mul + mulhsu).
+define i64 @smul_i64(i32 %a, i32 %b) {
+; XCVEALU-LABEL: smul_i64:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.muls.d a0, a0, a1
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: smul_i64:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a2, a0, a1
+; RV32I-NEXT:    mulh a1, a0, a1
+; RV32I-NEXT:    mv a0, a2
+; RV32I-NEXT:    ret
+  %ea = sext i32 %a to i64
+  %eb = sext i32 %b to i64
+  %r = mul i64 %ea, %eb
+  ret i64 %r
+}
+
+define i64 @smul_i64_acc(i32 %a, i32 %b, i64 %c) {
+; XCVEALU-LABEL: smul_i64_acc:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.muls.d a0, a0, a1
+; XCVEALU-NEXT:    cv.add.d a0, a0, a2
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: smul_i64_acc:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a4, a0, a1
+; RV32I-NEXT:    mulh a1, a0, a1
+; RV32I-NEXT:    add a0, a4, a2
+; RV32I-NEXT:    sltu a2, a0, a4
+; RV32I-NEXT:    add a1, a1, a3
+; RV32I-NEXT:    add a1, a1, a2
+; RV32I-NEXT:    ret
+  %ea = sext i32 %a to i64
+  %eb = sext i32 %b to i64
+  %m = mul i64 %ea, %eb
+  %r = add i64 %m, %c
+  ret i64 %r
+}
+
+define i64 @sumul_i64(i32 %a, i32 %b) {
+; XCVEALU-LABEL: sumul_i64:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    mul a2, a0, a1
+; XCVEALU-NEXT:    mulhsu a1, a0, a1
+; XCVEALU-NEXT:    mv a0, a2
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: sumul_i64:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a2, a0, a1
+; RV32I-NEXT:    mulhsu a1, a0, a1
+; RV32I-NEXT:    mv a0, a2
+; RV32I-NEXT:    ret
+  %ea = sext i32 %a to i64
+  %eb = zext i32 %b to i64
+  %r = mul i64 %ea, %eb
   ret i64 %r
 }
 
