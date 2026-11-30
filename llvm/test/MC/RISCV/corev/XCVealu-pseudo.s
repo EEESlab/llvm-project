@@ -27,6 +27,27 @@ cv.seqz.d a1, a2
 # CHECK-S-OBJ: cv.seqz.d a3, a4
 cv.sltiu.d a3, a4, 1
 
+# CHECK-S-OBJ-NOALIAS: cv.sltu.d a1, zero, a2
+# CHECK-S-OBJ: cv.snez.d a1, a2
+cv.snez.d a1, a2
+# CHECK-S-OBJ-NOALIAS: cv.sltu.d a3, zero, a4
+# CHECK-S-OBJ: cv.snez.d a3, a4
+cv.sltu.d a3, zero, a4
+
+# CHECK-S-OBJ-NOALIAS: cv.slt.d a1, a2, zero
+# CHECK-S-OBJ: cv.sltz.d a1, a2
+cv.sltz.d a1, a2
+# CHECK-S-OBJ-NOALIAS: cv.slt.d a3, a4, zero
+# CHECK-S-OBJ: cv.sltz.d a3, a4
+cv.slt.d a3, a4, zero
+
+# CHECK-S-OBJ-NOALIAS: cv.slt.d a1, zero, a2
+# CHECK-S-OBJ: cv.sgtz.d a1, a2
+cv.sgtz.d a1, a2
+# CHECK-S-OBJ-NOALIAS: cv.slt.d a3, zero, a4
+# CHECK-S-OBJ: cv.sgtz.d a3, a4
+cv.slt.d a3, zero, a4
+
 # CHECK-S-OBJ-NOALIAS: cv.slt.d a1, a4, a2
 # CHECK-S-OBJ: cv.slt.d a1, a4, a2
 cv.sgt.d a1, a2, a4

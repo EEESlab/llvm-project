@@ -667,6 +667,24 @@ cv.seqz.d a0, a3
 cv.seqz.d a0
 # CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
 
+cv.snez.d a0, a3
+# CHECK-ERROR: :[[@LINE-1]]:15: error: register must be even
+
+cv.snez.d a0, a2, a4
+# CHECK-ERROR: :[[@LINE-1]]:19: error: invalid operand for instruction
+
+cv.sltz.d a0, a3
+# CHECK-ERROR: :[[@LINE-1]]:15: error: register must be even
+
+cv.sltz.d a0
+# CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
+
+cv.sgtz.d a0, a3
+# CHECK-ERROR: :[[@LINE-1]]:15: error: register must be even
+
+cv.sgtz.d a0, 1
+# CHECK-ERROR: :[[@LINE-1]]:15: error: invalid operand for instruction
+
 cv.sgt.d a0, a3, a4
 # CHECK-ERROR: :[[@LINE-1]]:14: error: register must be even
 

@@ -256,14 +256,21 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 //===----------------------------------------------------------------------===//
 
 // The pseudo instructions of the GAP assembler for the 64-bit instructions
-// (riscv-opc.c, "Alias"): the standard mv/seqz/sgt/sgtu forms on register
-// pairs. As for the standard sgt/sgtu, the canonical slt/sltu form is always
-// printed (zero weight).
+// (riscv-opc.c, "Alias"): the standard mv/seqz/snez/sltz/sgtz/sgt/sgtu forms
+// on register pairs. The pair with x0 as low register reads as zero (X0_Pair,
+// as in the P extension; confirmed on the RTL). As for the standard sgt/sgtu,
+// the canonical slt/sltu form is always printed (zero weight).
 let Predicates = [HasVendorXCVealu, IsRV32] in {
   def : InstAlias<"cv.mv.d $rd, $rs",
                   (CV_ADDI_D GPRPairRV32:$rd, GPRPairRV32:$rs, 0)>;
   def : InstAlias<"cv.seqz.d $rd, $rs",
                   (CV_SLTIU_D GPR:$rd, GPRPairRV32:$rs, 1)>;
+  def : InstAlias<"cv.snez.d $rd, $rs",
+                  (CV_SLTU_D GPR:$rd, X0_Pair, GPRPairRV32:$rs)>;
+  def : InstAlias<"cv.sltz.d $rd, $rs",
+                  (CV_SLT_D GPR:$rd, GPRPairRV32:$rs, X0_Pair)>;
+  def : InstAlias<"cv.sgtz.d $rd, $rs",
+                  (CV_SLT_D GPR:$rd, X0_Pair, GPRPairRV32:$rs)>;
   def : InstAlias<"cv.sgt.d $rd, $rs, $rt",
                   (CV_SLT_D GPR:$rd, GPRPairRV32:$rt, GPRPairRV32:$rs), 0>;
   def : InstAlias<"cv.sgtu.d $rd, $rs, $rt",
