@@ -266,4 +266,5 @@ def simd_subrotmj   : RISCVXCVBuiltin<"unsigned int(unsigned int, unsigned int, 
 //===----------------------------------------------------------------------===//
 let Attributes = [NoThrow, Const] in {
 def mulh_mulhr  : RISCVXCVBuiltin<"int(int, int)", "xcvmulh">;
+def mulh_mulha  : RISCVXCVBuiltin<"int(int, int, int)", "xcvmulh">;
 } // Attributes = [NoThrow, Const]

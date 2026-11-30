@@ -323,4 +323,6 @@ let TargetPrefix = "riscv" in {
   // ==== XCVmulh: signed high-half multiply with rounding / accumulation ====
   // mulhr: (rs1, rs2) -> rd
   def int_riscv_cv_mulh_mulhr  : ScalarCoreVAluGprGprIntrinsic;
+  // mulha: (rs1, rs2, acc) -> rd
+  def int_riscv_cv_mulh_mulha  : ScalarCoreVMacGprGprGprIntrinsic;
 } // TargetPrefix = "riscv"

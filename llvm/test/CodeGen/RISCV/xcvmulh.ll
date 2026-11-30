@@ -3,6 +3,7 @@
 ; RUN:   | FileCheck %s
 
 declare i32 @llvm.riscv.cv.mulh.mulhr(i32, i32)
+declare i32 @llvm.riscv.cv.mulh.mulha(i32, i32, i32)
 
 define i32 @test.mulhr(i32 %a, i32 %b) {
 ; CHECK-LABEL: test.mulhr:
@@ -10,5 +11,15 @@ define i32 @test.mulhr(i32 %a, i32 %b) {
 ; CHECK-NEXT:    cv.mulhr a0, a0, a1
 ; CHECK-NEXT:    ret
   %1 = call i32 @llvm.riscv.cv.mulh.mulhr(i32 %a, i32 %b)
+  ret i32 %1
+}
+
+define i32 @test.mulha(i32 %a, i32 %b, i32 %c) {
+; CHECK-LABEL: test.mulha:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    cv.mulha a2, a0, a1
+; CHECK-NEXT:    mv a0, a2
+; CHECK-NEXT:    ret
+  %1 = call i32 @llvm.riscv.cv.mulh.mulha(i32 %a, i32 %b, i32 %c)
   ret i32 %1
 }

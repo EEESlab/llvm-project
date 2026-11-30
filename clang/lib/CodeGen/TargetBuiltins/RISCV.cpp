@@ -1979,6 +1979,9 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_cv_mulh_mulhr:
     ID = Intrinsic::riscv_cv_mulh_mulhr;
     break;
+  case RISCV::BI__builtin_riscv_cv_mulh_mulha:
+    ID = Intrinsic::riscv_cv_mulh_mulha;
+    break;
 
   // XAndesPerf
   case RISCV::BI__builtin_riscv_nds_ffb_32:

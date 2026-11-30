@@ -15,3 +15,18 @@ cv.mulhr t0, t1
 
 cv.mulhr t0, t1, t2, t3
 # CHECK-ERROR: :[[@LINE-1]]:22: error: invalid operand for instruction
+
+cv.mulha t0, t1, 0
+# CHECK-ERROR: :[[@LINE-1]]:18: error: invalid operand for instruction
+
+cv.mulha t0, 0, t2
+# CHECK-ERROR: :[[@LINE-1]]:14: error: invalid operand for instruction
+
+cv.mulha 0, t1, t2
+# CHECK-ERROR: :[[@LINE-1]]:10: error: invalid operand for instruction
+
+cv.mulha t0, t1
+# CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
+
+cv.mulha t0, t1, t2, t3
+# CHECK-ERROR: :[[@LINE-1]]:22: error: invalid operand for instruction
