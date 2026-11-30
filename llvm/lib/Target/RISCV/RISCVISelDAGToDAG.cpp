@@ -2315,8 +2315,9 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
   case RISCVISD::WMULSU:
   case RISCVISD::WADDU:
   case RISCVISD::WSUBU: {
-    assert(Subtarget->hasStdExtP() && !Subtarget->is64Bit() && VT == MVT::i32 &&
-           "Unexpected opcode");
+    assert((Subtarget->hasStdExtP() ||
+            (Subtarget->hasVendorXCVealu() && Opcode == ISD::UMUL_LOHI)) &&
+           !Subtarget->is64Bit() && VT == MVT::i32 && "Unexpected opcode");
 
     unsigned Opc;
     switch (Node->getOpcode()) {
@@ -2326,7 +2327,8 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
       Opc = RISCV::WMUL;
       break;
     case ISD::UMUL_LOHI:
-      Opc = RISCV::WMULU;
+      // With both extensions the P instruction is used.
+      Opc = Subtarget->hasStdExtP() ? RISCV::WMULU : RISCV::CV_MULU_D;
       break;
     case RISCVISD::WMULSU:
       Opc = RISCV::WMULSU;

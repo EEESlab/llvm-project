@@ -1538,8 +1538,7 @@ define i64 @zext_i16_i64_mul(i32 %a, i32 %b) {
 ; XCVEALU-LABEL: zext_i16_i64_mul:
 ; XCVEALU:       # %bb.0:
 ; XCVEALU-NEXT:    cv.exthz.d a2, a0
-; XCVEALU-NEXT:    mul a0, a2, a1
-; XCVEALU-NEXT:    mulhu a1, a2, a1
+; XCVEALU-NEXT:    cv.mulu.d a0, a2, a1
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: zext_i16_i64_mul:
@@ -1717,8 +1716,7 @@ define i64 @zext_i8_i64_mul(i32 %a, i32 %b) {
 ; XCVEALU-LABEL: zext_i8_i64_mul:
 ; XCVEALU:       # %bb.0:
 ; XCVEALU-NEXT:    cv.extbz.d a2, a0
-; XCVEALU-NEXT:    mul a0, a2, a1
-; XCVEALU-NEXT:    mulhu a1, a2, a1
+; XCVEALU-NEXT:    cv.mulu.d a0, a2, a1
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: zext_i8_i64_mul:
@@ -1952,9 +1950,8 @@ define i64 @and_i64_imm_out(i64 %a) {
 define i64 @and_i64_imm_mul(i64 %a, i32 %b) {
 ; XCVEALU-LABEL: and_i64_imm_mul:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    cv.andi.d a4, a0, 15
-; XCVEALU-NEXT:    mul a0, a4, a2
-; XCVEALU-NEXT:    mulhu a1, a4, a2
+; XCVEALU-NEXT:    cv.andi.d a0, a0, 15
+; XCVEALU-NEXT:    cv.mulu.d a0, a0, a2
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: and_i64_imm_mul:
@@ -2164,6 +2161,70 @@ define i32 @ult_i64_imm_out(i64 %a) {
   %c = icmp ult i64 %a, 16
   %r = zext i1 %c to i32
   ret i32 %r
+}
+
+; C: (unsigned long long)a * b on two unsigned, the product accumulated on a
+; 64-bit value, and a 64-bit value by a zero-extended word (the low product
+; is the instruction, the high word still needs a mul).
+define i64 @umul_i64(i32 %a, i32 %b) {
+; XCVEALU-LABEL: umul_i64:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.mulu.d a0, a0, a1
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: umul_i64:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a2, a0, a1
+; RV32I-NEXT:    mulhu a1, a0, a1
+; RV32I-NEXT:    mv a0, a2
+; RV32I-NEXT:    ret
+  %ea = zext i32 %a to i64
+  %eb = zext i32 %b to i64
+  %r = mul i64 %ea, %eb
+  ret i64 %r
+}
+
+define i64 @umul_i64_acc(i32 %a, i32 %b, i64 %c) {
+; XCVEALU-LABEL: umul_i64_acc:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.mulu.d a0, a0, a1
+; XCVEALU-NEXT:    cv.add.d a0, a0, a2
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: umul_i64_acc:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a4, a0, a1
+; RV32I-NEXT:    mulhu a1, a0, a1
+; RV32I-NEXT:    add a0, a4, a2
+; RV32I-NEXT:    sltu a2, a0, a4
+; RV32I-NEXT:    add a1, a1, a3
+; RV32I-NEXT:    add a1, a1, a2
+; RV32I-NEXT:    ret
+  %ea = zext i32 %a to i64
+  %eb = zext i32 %b to i64
+  %m = mul i64 %ea, %eb
+  %r = add i64 %m, %c
+  ret i64 %r
+}
+
+define i64 @umul_i64_wide(i64 %a, i32 %b) {
+; XCVEALU-LABEL: umul_i64_wide:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    mul a3, a1, a2
+; XCVEALU-NEXT:    cv.mulu.d a0, a0, a2
+; XCVEALU-NEXT:    add a1, a1, a3
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: umul_i64_wide:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a1, a1, a2
+; RV32I-NEXT:    mulhu a3, a0, a2
+; RV32I-NEXT:    mul a0, a0, a2
+; RV32I-NEXT:    add a1, a3, a1
+; RV32I-NEXT:    ret
+  %eb = zext i32 %b to i64
+  %r = mul i64 %a, %eb
+  ret i64 %r
 }
 
 declare i64 @llvm.ctpop.i64(i64)
