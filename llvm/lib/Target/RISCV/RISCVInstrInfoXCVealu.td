@@ -250,3 +250,22 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 // srai, or zero). CV_MULHU_D and CV_MULHS_D have no selection either: they
 // are mulhu and mulh of the M extension, which the widening multiply above
 // requires.
+
+//===----------------------------------------------------------------------===//
+// Aliases
+//===----------------------------------------------------------------------===//
+
+// The pseudo instructions of the GAP assembler for the 64-bit instructions
+// (riscv-opc.c, "Alias"): the standard mv/seqz/sgt/sgtu forms on register
+// pairs. As for the standard sgt/sgtu, the canonical slt/sltu form is always
+// printed (zero weight).
+let Predicates = [HasVendorXCVealu, IsRV32] in {
+  def : InstAlias<"cv.mv.d $rd, $rs",
+                  (CV_ADDI_D GPRPairRV32:$rd, GPRPairRV32:$rs, 0)>;
+  def : InstAlias<"cv.seqz.d $rd, $rs",
+                  (CV_SLTIU_D GPR:$rd, GPRPairRV32:$rs, 1)>;
+  def : InstAlias<"cv.sgt.d $rd, $rs, $rt",
+                  (CV_SLT_D GPR:$rd, GPRPairRV32:$rt, GPRPairRV32:$rs), 0>;
+  def : InstAlias<"cv.sgtu.d $rd, $rs, $rt",
+                  (CV_SLTU_D GPR:$rd, GPRPairRV32:$rt, GPRPairRV32:$rs), 0>;
+} // Predicates = [HasVendorXCVealu, IsRV32]

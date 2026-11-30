@@ -651,3 +651,30 @@ cv.msu.d a0, a2
 
 cv.msu.d a0, a2, a4, a6
 # CHECK-ERROR: :[[@LINE-1]]:22: error: invalid operand for instruction
+
+cv.mv.d a1, a2
+# CHECK-ERROR: :[[@LINE-1]]:9: error: register must be even
+
+cv.mv.d a0, a3
+# CHECK-ERROR: :[[@LINE-1]]:13: error: register must be even
+
+cv.mv.d a0, a2, 0
+# CHECK-ERROR: :[[@LINE-1]]:17: error: invalid operand for instruction
+
+cv.seqz.d a0, a3
+# CHECK-ERROR: :[[@LINE-1]]:15: error: register must be even
+
+cv.seqz.d a0
+# CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
+
+cv.sgt.d a0, a3, a4
+# CHECK-ERROR: :[[@LINE-1]]:14: error: register must be even
+
+cv.sgt.d a0, a2, a5
+# CHECK-ERROR: :[[@LINE-1]]:18: error: register must be even
+
+cv.sgtu.d a0, a3, a4
+# CHECK-ERROR: :[[@LINE-1]]:15: error: register must be even
+
+cv.sgtu.d a0, a2, a5
+# CHECK-ERROR: :[[@LINE-1]]:19: error: register must be even
