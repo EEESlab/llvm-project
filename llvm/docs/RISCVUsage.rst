@@ -470,6 +470,9 @@ The current vendor extensions supported are:
 ``XCVmem``
   LLVM implements `version 1.0.0 of the CORE-V Post-Increment load and stores custom instructions specification <https://github.com/openhwgroup/cv32e40p/blob/master/docs/source/instruction_set_extensions.rst>`__ by OpenHW Group.  All instructions are prefixed with `cv.` as described in the specification. These instructions are only available for riscv32 at this time.
 
+``XCVmulh``
+  LLVM implements the CORE-V signed high-half multiply with rounding and/or accumulation (``cv.mulhr``, ``cv.mulha``, ``cv.mulhar``): the ``mulh`` of the M extension plus the highest discarded bit of the product and/or the previous value of the destination register. These instructions are only available for riscv32 at this time.
+
 ``XCValu``
   LLVM implements `version 1.0.0 of the Core-V ALU custom instructions specification <https://github.com/openhwgroup/cv32e40p/blob/4f024fe4b15a68b76615b0630c07a6745c620da7/docs/source/instruction_set_extensions.rst>`__ by Core-V.  All instructions are prefixed with `cv.` as described in the specification. These instructions are only available for riscv32 at this time.
 

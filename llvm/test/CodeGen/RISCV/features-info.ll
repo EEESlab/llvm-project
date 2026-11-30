@@ -220,6 +220,7 @@
 ; CHECK-NEXT:   xcvhv                            - 'XCVhv' (CORE-V Packed Half-Precision Floating-Point).
 ; CHECK-NEXT:   xcvmac                           - 'XCVmac' (CORE-V Multiply-Accumulate).
 ; CHECK-NEXT:   xcvmem                           - 'XCVmem' (CORE-V Post-incrementing Load & Store).
+; CHECK-NEXT:   xcvmulh                          - 'XCVmulh' (CORE-V High-Half Multiply).
 ; CHECK-NEXT:   xcvsimd                          - 'XCVsimd' (CORE-V SIMD ALU).
 ; CHECK-NEXT:   xmipscbop                        - 'XMIPSCBOP' (MIPS Software Prefetch).
 ; CHECK-NEXT:   xmipscmov                        - 'XMIPSCMov' (MIPS conditional move instruction (mips.ccmov)).

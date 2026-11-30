@@ -1559,6 +1559,13 @@ def HasVendorXCVmem
       AssemblerPredicate<(any_of FeatureVendorXCVmem),
                          "'XCVmem' (CORE-V Post-incrementing Load & Store)">;
 
+def FeatureVendorXCVmulh
+    : RISCVExtension<1, 0, "CORE-V High-Half Multiply">;
+def HasVendorXCVmulh
+    : Predicate<"Subtarget->hasVendorXCVmulh()">,
+      AssemblerPredicate<(all_of FeatureVendorXCVmulh),
+                         "'XCVmulh' (CORE-V High-Half Multiply)">;
+
 def FeatureVendorXCValu
     : RISCVExtension<1, 0, "CORE-V ALU Operations">;
 def HasVendorXCValu

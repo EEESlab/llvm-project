@@ -1,0 +1,27 @@
+//===-- RISCVInstrInfoXCVmulh.td - CORE-V High-Half Multiply -*- tablegen -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file describes the CORE-V XCVmulh extension: the signed high-half
+// multiply (mulh of the M extension) with rounding and/or accumulation.
+// With P = rs1 * rs2 the signed 64-bit product, H = P[63:32], R = P[31] and
+// A the previous value of rd: cv.mulhr = H + R, cv.mulha = A + H,
+// cv.mulhar = A + H + R.
+//
+// The encodings are R-type in the custom-1 opcode space with funct3 = 011
+// (the format of cv.mac), defined for the CV32 RTL.
+//
+// These instructions are only available for riscv32.
+//
+//===----------------------------------------------------------------------===//
+
+//===----------------------------------------------------------------------===//
+// Instructions
+//===----------------------------------------------------------------------===//
+
+let Predicates = [HasVendorXCVmulh, IsRV32] in {
+} // Predicates = [HasVendorXCVmulh, IsRV32]

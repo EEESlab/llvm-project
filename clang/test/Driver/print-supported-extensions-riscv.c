@@ -182,6 +182,7 @@
 // CHECK-NEXT:     xcvhv                1.0       'XCVhv' (CORE-V Packed Half-Precision Floating-Point)
 // CHECK-NEXT:     xcvmac               1.0       'XCVmac' (CORE-V Multiply-Accumulate)
 // CHECK-NEXT:     xcvmem               1.0       'XCVmem' (CORE-V Post-incrementing Load & Store)
+// CHECK-NEXT:     xcvmulh              1.0       'XCVmulh' (CORE-V High-Half Multiply)
 // CHECK-NEXT:     xcvsimd              1.0       'XCVsimd' (CORE-V SIMD ALU)
 // CHECK-NEXT:     xmipscbop            1.0       'XMIPSCBOP' (MIPS Software Prefetch)
 // CHECK-NEXT:     xmipscmov            1.0       'XMIPSCMov' (MIPS conditional move instruction (mips.ccmov))

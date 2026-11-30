@@ -486,7 +486,8 @@ static constexpr FeatureBitset XCVFeatureGroup = {
     RISCV::FeatureVendorXCValu,      RISCV::FeatureVendorXCVsimd,
     RISCV::FeatureVendorXCVbi,       RISCV::FeatureVendorXCVhwlp,
     RISCV::FeatureVendorXCVhv,       RISCV::FeatureVendorXCVbf,
-    RISCV::FeatureVendorXCVbfv,      RISCV::FeatureVendorXCVealu};
+    RISCV::FeatureVendorXCVbfv,      RISCV::FeatureVendorXCVealu,
+    RISCV::FeatureVendorXCVmulh};
 
 static constexpr FeatureBitset XqciFeatureGroup = {
     RISCV::FeatureVendorXqcia,   RISCV::FeatureVendorXqciac,
