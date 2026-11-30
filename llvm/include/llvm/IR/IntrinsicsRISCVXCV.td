@@ -319,4 +319,8 @@ let TargetPrefix = "riscv" in {
   def int_riscv_cv_simd_cplxconj  : ScalarCoreVSimdGprIntrinsic;
   // subrotmj: (rs1, rs2, divcode_IMM) -> rd
   def int_riscv_cv_simd_subrotmj  : ScalarCoreVSimdGprGprImmIntrinsic;
+
+  // ==== XCVmulh: signed high-half multiply with rounding / accumulation ====
+  // mulhr: (rs1, rs2) -> rd
+  def int_riscv_cv_mulh_mulhr  : ScalarCoreVAluGprGprIntrinsic;
 } // TargetPrefix = "riscv"

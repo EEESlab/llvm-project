@@ -1,0 +1,17 @@
+# RUN: not llvm-mc -triple=riscv32 --mattr=+xcvmulh %s 2>&1 \
+# RUN:        | FileCheck %s --check-prefixes=CHECK-ERROR
+
+cv.mulhr t0, t1, 0
+# CHECK-ERROR: :[[@LINE-1]]:18: error: invalid operand for instruction
+
+cv.mulhr t0, 0, t2
+# CHECK-ERROR: :[[@LINE-1]]:14: error: invalid operand for instruction
+
+cv.mulhr 0, t1, t2
+# CHECK-ERROR: :[[@LINE-1]]:10: error: invalid operand for instruction
+
+cv.mulhr t0, t1
+# CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
+
+cv.mulhr t0, t1, t2, t3
+# CHECK-ERROR: :[[@LINE-1]]:22: error: invalid operand for instruction

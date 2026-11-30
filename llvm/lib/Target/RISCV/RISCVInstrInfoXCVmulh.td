@@ -23,5 +23,15 @@
 // Instructions
 //===----------------------------------------------------------------------===//
 
+let Predicates = [HasVendorXCVmulh, IsRV32], DecoderNamespace = "XCV" in {
+  // rd = mulh(rs1, rs2) + P[31]: high half of the signed product, rounded
+  def CV_MULHR  : CVInstAluRR<0b1010010, 0b011, "cv.mulhr">, Sched<[]>;
+} // Predicates = [HasVendorXCVmulh, IsRV32], DecoderNamespace = "XCV"
+
+//===----------------------------------------------------------------------===//
+// Patterns
+//===----------------------------------------------------------------------===//
+
 let Predicates = [HasVendorXCVmulh, IsRV32] in {
+  def : PatGprGpr<int_riscv_cv_mulh_mulhr, CV_MULHR>;
 } // Predicates = [HasVendorXCVmulh, IsRV32]
