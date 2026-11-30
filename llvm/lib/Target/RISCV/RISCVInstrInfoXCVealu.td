@@ -181,6 +181,9 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
                               opcode=OPC_OP_IMM_32, ImmTy=simm5>, Sched<[]>;
   def CV_ANDI_D : CVInstEaluRI<0b0010000, 0b111, "cv.andi.d",
                                opcode=OPC_OP_IMM_32, ImmTy=simm5>, Sched<[]>;
+  def CV_SLTI_D : CVInstEaluRI<0b0011000, 0b010, "cv.slti.d",
+                               opcode=OPC_OP_IMM_32, ImmTy=simm5, Rd=GPR>,
+                  Sched<[]>;
 } // Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV"
 
 //===----------------------------------------------------------------------===//
@@ -206,7 +209,8 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 // from the same SLLD/SRLD/SRAD node (the constant is the low word of the
 // amount pair), an add/xor/or/and of a constant in [-16, 15] to CV_ADDI_D/
 // CV_XORI_D/CV_ORI_D/CV_ANDI_D from the ADDD/XORD/ORD/ANDD node (the constant
-// is the pair itself).
+// is the pair itself), a signed compare with such a constant to CV_SLTI_D from
+// the SLTD node.
 // CV_EXTWS_D and CV_EXTWZ_D have no selection: the default expansion of a
 // 64-bit extension of a word is already one instruction (the high word is a
 // srai, or zero).

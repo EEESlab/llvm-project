@@ -9258,6 +9258,35 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
       SDValue LHS = Op.getOperand(0);
       SDValue RHS = Op.getOperand(1);
       ISD::CondCode CCVal = cast<CondCodeSDNode>(Op.getOperand(2))->get();
+
+      // A signed compare with a constant the 5-bit immediate of cv.slti.d
+      // holds: a < C as is, a <= C as a < C+1, a >= C and a > C as the
+      // inverted a < C and a < C+1 (an xori, still shorter than the pair the
+      // swapped form would materialise). The SLTD node carries the constant
+      // pair, Select picks the immediate form.
+      if (auto *C = dyn_cast<ConstantSDNode>(RHS);
+          C && (CCVal == ISD::SETLT || CCVal == ISD::SETLE ||
+                CCVal == ISD::SETGE || CCVal == ISD::SETGT)) {
+        int64_t Imm = C->getSExtValue();
+        bool PlusOne = CCVal == ISD::SETLE || CCVal == ISD::SETGT;
+        bool Invert = CCVal == ISD::SETGE || CCVal == ISD::SETGT;
+        if (!PlusOne || Imm < INT64_MAX) {
+          if (PlusOne)
+            Imm += 1;
+          if (isInt<5>(Imm)) {
+            auto [LHSLo, LHSHi] = DAG.SplitScalar(LHS, DL, MVT::i32, MVT::i32);
+            SDValue Res = DAG.getNode(
+                RISCVISD::SLTD, DL, VT, LHSLo, LHSHi,
+                DAG.getSignedConstant(Imm, DL, MVT::i32),
+                DAG.getSignedConstant(Imm < 0 ? -1 : 0, DL, MVT::i32));
+            if (Invert)
+              Res = DAG.getNode(ISD::XOR, DL, VT, Res,
+                                DAG.getConstant(1, DL, VT));
+            return Res;
+          }
+        }
+      }
+
       unsigned Opc;
       switch (CCVal) {
       default:

@@ -668,3 +668,23 @@ cv.andi.d t3, t3, 15
 # CHECK-INSTR: cv.andi.d t3, t3, 15
 # CHECK-ENCODING: [0x1b,0x7e,0xfe,0x20]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.slti.d a0, a2, 5
+# CHECK-INSTR: cv.slti.d a0, a2, 5
+# CHECK-ENCODING: [0x1b,0x25,0x56,0x30]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.slti.d ra, tp, 5
+# CHECK-INSTR: cv.slti.d ra, tp, 5
+# CHECK-ENCODING: [0x9b,0x20,0x52,0x30]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.slti.d t5, zero, -16
+# CHECK-INSTR: cv.slti.d t5, zero, -16
+# CHECK-ENCODING: [0x1b,0x2f,0x00,0x31]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.slti.d t4, t3, 15
+# CHECK-INSTR: cv.slti.d t4, t3, 15
+# CHECK-ENCODING: [0x9b,0x2e,0xfe,0x30]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}

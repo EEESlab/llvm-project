@@ -1969,4 +1969,127 @@ define i64 @and_i64_imm_mul(i64 %a, i32 %b) {
   ret i64 %r
 }
 
+; C: a < 5, a > 5 (clang: sgt 5; the inverted a < 6), a < -5, a < 16
+; (outside the immediate: the pair), if (a < 5).
+define i32 @slt_i64_imm(i64 %a) {
+; XCVEALU-LABEL: slt_i64_imm:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.slti.d a0, a0, 5
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: slt_i64_imm:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    beqz a1, .LBB87_2
+; RV32I-NEXT:  # %bb.1:
+; RV32I-NEXT:    srli a0, a1, 31
+; RV32I-NEXT:    ret
+; RV32I-NEXT:  .LBB87_2:
+; RV32I-NEXT:    sltiu a0, a0, 5
+; RV32I-NEXT:    ret
+  %c = icmp slt i64 %a, 5
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
+define i32 @sgt_i64_imm(i64 %a) {
+; XCVEALU-LABEL: sgt_i64_imm:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.slti.d a0, a0, 6
+; XCVEALU-NEXT:    xori a0, a0, 1
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: sgt_i64_imm:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    beqz a1, .LBB88_2
+; RV32I-NEXT:  # %bb.1:
+; RV32I-NEXT:    sgtz a0, a1
+; RV32I-NEXT:    ret
+; RV32I-NEXT:  .LBB88_2:
+; RV32I-NEXT:    sltiu a0, a0, 6
+; RV32I-NEXT:    xori a0, a0, 1
+; RV32I-NEXT:    ret
+  %c = icmp sgt i64 %a, 5
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
+define i32 @slt_i64_imm_neg(i64 %a) {
+; XCVEALU-LABEL: slt_i64_imm_neg:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.slti.d a0, a0, -5
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: slt_i64_imm_neg:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    li a2, -1
+; RV32I-NEXT:    beq a1, a2, .LBB89_2
+; RV32I-NEXT:  # %bb.1:
+; RV32I-NEXT:    slti a0, a1, -1
+; RV32I-NEXT:    ret
+; RV32I-NEXT:  .LBB89_2:
+; RV32I-NEXT:    sltiu a0, a0, -5
+; RV32I-NEXT:    ret
+  %c = icmp slt i64 %a, -5
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
+define i32 @slt_i64_imm_out(i64 %a) {
+; XCVEALU-LABEL: slt_i64_imm_out:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    li a2, 16
+; XCVEALU-NEXT:    li a3, 0
+; XCVEALU-NEXT:    cv.slt.d a0, a0, a2
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: slt_i64_imm_out:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    beqz a1, .LBB90_2
+; RV32I-NEXT:  # %bb.1:
+; RV32I-NEXT:    srli a0, a1, 31
+; RV32I-NEXT:    ret
+; RV32I-NEXT:  .LBB90_2:
+; RV32I-NEXT:    sltiu a0, a0, 16
+; RV32I-NEXT:    ret
+  %c = icmp slt i64 %a, 16
+  %r = zext i1 %c to i32
+  ret i32 %r
+}
+
+define i32 @slt_i64_imm_br(i64 %a) {
+; XCVEALU-LABEL: slt_i64_imm_br:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.slti.d a0, a0, 5
+; XCVEALU-NEXT:    beqz a0, .LBB91_2
+; XCVEALU-NEXT:  # %bb.1: # %t
+; XCVEALU-NEXT:    li a0, 1
+; XCVEALU-NEXT:    ret
+; XCVEALU-NEXT:  .LBB91_2: # %f
+; XCVEALU-NEXT:    li a0, 2
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: slt_i64_imm_br:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    beqz a1, .LBB91_3
+; RV32I-NEXT:  # %bb.1:
+; RV32I-NEXT:    sgtz a0, a1
+; RV32I-NEXT:    beqz a0, .LBB91_4
+; RV32I-NEXT:  .LBB91_2: # %f
+; RV32I-NEXT:    li a0, 2
+; RV32I-NEXT:    ret
+; RV32I-NEXT:  .LBB91_3:
+; RV32I-NEXT:    sltiu a0, a0, 5
+; RV32I-NEXT:    xori a0, a0, 1
+; RV32I-NEXT:    bnez a0, .LBB91_2
+; RV32I-NEXT:  .LBB91_4: # %t
+; RV32I-NEXT:    li a0, 1
+; RV32I-NEXT:    ret
+  %c = icmp slt i64 %a, 5
+  br i1 %c, label %t, label %f
+t:
+  ret i32 1
+f:
+  ret i32 2
+}
+
 declare i64 @llvm.ctpop.i64(i64)
