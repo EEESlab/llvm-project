@@ -121,6 +121,17 @@ class CVInstEaluRI<bits<7> funct7, bits<3> funct3, string opcodestr,
     : RVInstIShiftW<funct7, funct3, opcode, (outs Rd:$rd),
                     (ins GPRPairRV32:$rs1, ImmTy:$shamt), opcodestr,
                     "$rd, $rs1, $shamt">;
+
+// rd(pair) = rd(pair) +/- rs1 * rs2: the R-type format with the accumulator
+// pair both read and written (tied operands, as CVInstMac of the 32-bit
+// CORE-V multiply-accumulates and WMACC of the P extension), the factors
+// GPRs.
+class CVInstEaluMac<bits<7> funct7, bits<3> funct3, string opcodestr>
+    : RVInstR<funct7, funct3, OPC_OP, (outs GPRPairRV32:$rd_wb),
+              (ins GPRPairRV32:$rd, GPR:$rs1, GPR:$rs2), opcodestr,
+              "$rd, $rs1, $rs2"> {
+  let Constraints = "$rd = $rd_wb";
+}
 } // hasSideEffects = 0, mayLoad = 0, mayStore = 0
 
 //===----------------------------------------------------------------------===//
@@ -198,6 +209,7 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
                                 Rd=GPR, Rs=GPR>, Sched<[]>;
   def CV_MULHS_D : CVInstEaluRR<0b0111001, 0b110, "cv.mulhs.d", Commutable=1,
                                 Rd=GPR, Rs=GPR>, Sched<[]>;
+  def CV_MACU_D : CVInstEaluMac<0b0111001, 0b010, "cv.macu.d">, Sched<[]>;
 } // Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV"
 
 //===----------------------------------------------------------------------===//
@@ -227,7 +239,8 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 // from the SLTD/SLTUD node. The 32x32->64 multiplies are the standard
 // ISD::UMUL_LOHI/SMUL_LOHI nodes, legal on RV32 with the extension and
 // selected to CV_MULU_D/CV_MULS_D as the P extension selects them to
-// WMULU/WMUL.
+// WMULU/WMUL; an ADDD of a pair and an unsigned widening multiply is selected
+// to CV_MACU_D by the WMACC matcher of P (tryWideningMulAcc).
 // CV_EXTWS_D and CV_EXTWZ_D have no selection: the default expansion of a
 // 64-bit extension of a word is already one instruction (the high word is a
 // srai, or zero). CV_MULHU_D and CV_MULHS_D have no selection either: they

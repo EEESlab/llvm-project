@@ -953,12 +953,16 @@ bool RISCVDAGToDAGISel::tryWideningMulAcc(SDNode *Node, const SDLoc &DL) {
   default:
     llvm_unreachable("Unexpected multiply opcode");
   case ISD::UMUL_LOHI:
-    Opc = RISCV::WMACCU;
+    // With both extensions the P instruction is used.
+    Opc = Subtarget->hasStdExtP() ? RISCV::WMACCU : RISCV::CV_MACU_D;
     break;
   case ISD::SMUL_LOHI:
+    if (!Subtarget->hasStdExtP())
+      return false;
     Opc = RISCV::WMACC;
     break;
   case RISCVISD::WMULSU:
+    assert(Subtarget->hasStdExtP() && "WMULSU without the P extension");
     Opc = RISCV::WMACCSU;
     break;
   }
@@ -2529,8 +2533,9 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
   }
   case RISCVISD::ADDD:
     // Try to match WMACC pattern: ADDD where one operand pair comes from a
-    // widening multiply.
-    if (Subtarget->hasStdExtP() && tryWideningMulAcc(Node, DL))
+    // widening multiply (cv.macu.d with XCVealu).
+    if ((Subtarget->hasStdExtP() || Subtarget->hasVendorXCVealu()) &&
+        tryWideningMulAcc(Node, DL))
       return;
 
     // Fall through to regular ADDD selection.

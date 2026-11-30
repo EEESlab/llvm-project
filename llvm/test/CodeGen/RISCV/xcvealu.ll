@@ -2186,8 +2186,9 @@ define i64 @umul_i64(i32 %a, i32 %b) {
 define i64 @umul_i64_acc(i32 %a, i32 %b, i64 %c) {
 ; XCVEALU-LABEL: umul_i64_acc:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    cv.mulu.d a0, a0, a1
-; XCVEALU-NEXT:    cv.add.d a0, a0, a2
+; XCVEALU-NEXT:    cv.macu.d a2, a0, a1
+; XCVEALU-NEXT:    mv a0, a2
+; XCVEALU-NEXT:    mv a1, a3
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: umul_i64_acc:
@@ -2288,6 +2289,105 @@ define i64 @sumul_i64(i32 %a, i32 %b) {
   %eb = zext i32 %b to i64
   %r = mul i64 %ea, %eb
   ret i64 %r
+}
+
+; C: two unsigned products accumulated on a 64-bit value (the first
+; accumulate is a cv.macu.d too), and the accumulation in a loop.
+define i64 @umac_i64_chain(i32 %a, i32 %b, i32 %c, i32 %d, i64 %acc) {
+; XCVEALU-LABEL: umac_i64_chain:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.macu.d a4, a0, a1
+; XCVEALU-NEXT:    cv.macu.d a4, a2, a3
+; XCVEALU-NEXT:    mv a0, a4
+; XCVEALU-NEXT:    mv a1, a5
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: umac_i64_chain:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a6, a0, a1
+; RV32I-NEXT:    mulhu a0, a0, a1
+; RV32I-NEXT:    mulhu a1, a2, a3
+; RV32I-NEXT:    mul a2, a2, a3
+; RV32I-NEXT:    add a6, a4, a6
+; RV32I-NEXT:    add a5, a5, a0
+; RV32I-NEXT:    sltu a3, a6, a4
+; RV32I-NEXT:    add a0, a6, a2
+; RV32I-NEXT:    add a1, a5, a1
+; RV32I-NEXT:    sltu a2, a0, a6
+; RV32I-NEXT:    add a1, a1, a3
+; RV32I-NEXT:    add a1, a1, a2
+; RV32I-NEXT:    ret
+  %ea = zext i32 %a to i64
+  %eb = zext i32 %b to i64
+  %m1 = mul i64 %ea, %eb
+  %s1 = add i64 %acc, %m1
+  %ec = zext i32 %c to i64
+  %ed = zext i32 %d to i64
+  %m2 = mul i64 %ec, %ed
+  %r = add i64 %s1, %m2
+  ret i64 %r
+}
+
+define i64 @umac_i64_loop(ptr %p, ptr %q, i32 %n) {
+; XCVEALU-LABEL: umac_i64_loop:
+; XCVEALU:       # %bb.0: # %entry
+; XCVEALU-NEXT:    li a4, 0
+; XCVEALU-NEXT:    li a5, 0
+; XCVEALU-NEXT:  .LBB103_1: # %loop
+; XCVEALU-NEXT:    # =>This Inner Loop Header: Depth=1
+; XCVEALU-NEXT:    lw a3, 0(a0)
+; XCVEALU-NEXT:    lw a6, 0(a1)
+; XCVEALU-NEXT:    addi a2, a2, -1
+; XCVEALU-NEXT:    cv.macu.d a4, a3, a6
+; XCVEALU-NEXT:    addi a1, a1, 4
+; XCVEALU-NEXT:    addi a0, a0, 4
+; XCVEALU-NEXT:    bnez a2, .LBB103_1
+; XCVEALU-NEXT:  # %bb.2: # %exit
+; XCVEALU-NEXT:    mv a0, a4
+; XCVEALU-NEXT:    mv a1, a5
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: umac_i64_loop:
+; RV32I:       # %bb.0: # %entry
+; RV32I-NEXT:    li a3, 0
+; RV32I-NEXT:    li a4, 0
+; RV32I-NEXT:  .LBB103_1: # %loop
+; RV32I-NEXT:    # =>This Inner Loop Header: Depth=1
+; RV32I-NEXT:    lw a5, 0(a0)
+; RV32I-NEXT:    lw a6, 0(a1)
+; RV32I-NEXT:    mul a7, a5, a6
+; RV32I-NEXT:    mulhu a5, a5, a6
+; RV32I-NEXT:    mv a6, a3
+; RV32I-NEXT:    add a3, a3, a7
+; RV32I-NEXT:    add a4, a4, a5
+; RV32I-NEXT:    sltu a5, a3, a6
+; RV32I-NEXT:    addi a2, a2, -1
+; RV32I-NEXT:    add a4, a4, a5
+; RV32I-NEXT:    addi a1, a1, 4
+; RV32I-NEXT:    addi a0, a0, 4
+; RV32I-NEXT:    bnez a2, .LBB103_1
+; RV32I-NEXT:  # %bb.2: # %exit
+; RV32I-NEXT:    mv a0, a3
+; RV32I-NEXT:    mv a1, a4
+; RV32I-NEXT:    ret
+entry:
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %loop ]
+  %acc = phi i64 [ 0, %entry ], [ %acc.next, %loop ]
+  %pa = getelementptr i32, ptr %p, i32 %i
+  %pb = getelementptr i32, ptr %q, i32 %i
+  %a = load i32, ptr %pa
+  %b = load i32, ptr %pb
+  %ea = zext i32 %a to i64
+  %eb = zext i32 %b to i64
+  %m = mul i64 %ea, %eb
+  %acc.next = add i64 %acc, %m
+  %i.next = add i32 %i, 1
+  %done = icmp eq i32 %i.next, %n
+  br i1 %done, label %exit, label %loop
+exit:
+  ret i64 %acc.next
 }
 
 declare i64 @llvm.ctpop.i64(i64)
