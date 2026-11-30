@@ -957,9 +957,7 @@ bool RISCVDAGToDAGISel::tryWideningMulAcc(SDNode *Node, const SDLoc &DL) {
     Opc = Subtarget->hasStdExtP() ? RISCV::WMACCU : RISCV::CV_MACU_D;
     break;
   case ISD::SMUL_LOHI:
-    if (!Subtarget->hasStdExtP())
-      return false;
-    Opc = RISCV::WMACC;
+    Opc = Subtarget->hasStdExtP() ? RISCV::WMACC : RISCV::CV_MAC_D;
     break;
   case RISCVISD::WMULSU:
     assert(Subtarget->hasStdExtP() && "WMULSU without the P extension");
@@ -2533,7 +2531,7 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
   }
   case RISCVISD::ADDD:
     // Try to match WMACC pattern: ADDD where one operand pair comes from a
-    // widening multiply (cv.macu.d with XCVealu).
+    // widening multiply (cv.macu.d/cv.mac.d with XCVealu).
     if ((Subtarget->hasStdExtP() || Subtarget->hasVendorXCVealu()) &&
         tryWideningMulAcc(Node, DL))
       return;

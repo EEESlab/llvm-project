@@ -2251,8 +2251,9 @@ define i64 @smul_i64(i32 %a, i32 %b) {
 define i64 @smul_i64_acc(i32 %a, i32 %b, i64 %c) {
 ; XCVEALU-LABEL: smul_i64_acc:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    cv.muls.d a0, a0, a1
-; XCVEALU-NEXT:    cv.add.d a0, a0, a2
+; XCVEALU-NEXT:    cv.mac.d a2, a0, a1
+; XCVEALU-NEXT:    mv a0, a2
+; XCVEALU-NEXT:    mv a1, a3
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: smul_i64_acc:
@@ -2388,6 +2389,42 @@ loop:
   br i1 %done, label %exit, label %loop
 exit:
   ret i64 %acc.next
+}
+
+; C: two signed products accumulated on a 64-bit value.
+define i64 @smac_i64_chain(i32 %a, i32 %b, i32 %c, i32 %d, i64 %acc) {
+; XCVEALU-LABEL: smac_i64_chain:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.mac.d a4, a0, a1
+; XCVEALU-NEXT:    cv.mac.d a4, a2, a3
+; XCVEALU-NEXT:    mv a0, a4
+; XCVEALU-NEXT:    mv a1, a5
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: smac_i64_chain:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mul a6, a0, a1
+; RV32I-NEXT:    mulh a0, a0, a1
+; RV32I-NEXT:    mulh a1, a2, a3
+; RV32I-NEXT:    mul a2, a2, a3
+; RV32I-NEXT:    add a6, a4, a6
+; RV32I-NEXT:    add a5, a5, a0
+; RV32I-NEXT:    sltu a3, a6, a4
+; RV32I-NEXT:    add a0, a6, a2
+; RV32I-NEXT:    add a1, a5, a1
+; RV32I-NEXT:    sltu a2, a0, a6
+; RV32I-NEXT:    add a1, a1, a3
+; RV32I-NEXT:    add a1, a1, a2
+; RV32I-NEXT:    ret
+  %ea = sext i32 %a to i64
+  %eb = sext i32 %b to i64
+  %m1 = mul i64 %ea, %eb
+  %s1 = add i64 %acc, %m1
+  %ec = sext i32 %c to i64
+  %ed = sext i32 %d to i64
+  %m2 = mul i64 %ec, %ed
+  %r = add i64 %s1, %m2
+  ret i64 %r
 }
 
 declare i64 @llvm.ctpop.i64(i64)
