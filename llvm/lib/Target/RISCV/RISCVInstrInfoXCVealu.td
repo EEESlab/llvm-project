@@ -196,6 +196,8 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
   // p.mulhs.d: the gcc names.
   def CV_MULHU_D : CVInstEaluRR<0b0111001, 0b111, "cv.mulhu.d", Commutable=1,
                                 Rd=GPR, Rs=GPR>, Sched<[]>;
+  def CV_MULHS_D : CVInstEaluRR<0b0111001, 0b110, "cv.mulhs.d", Commutable=1,
+                                Rd=GPR, Rs=GPR>, Sched<[]>;
 } // Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV"
 
 //===----------------------------------------------------------------------===//
@@ -228,5 +230,6 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 // WMULU/WMUL.
 // CV_EXTWS_D and CV_EXTWZ_D have no selection: the default expansion of a
 // 64-bit extension of a word is already one instruction (the high word is a
-// srai, or zero). CV_MULHU_D has no selection either: it is mulhu of the M
-// extension, which the widening multiply above requires.
+// srai, or zero). CV_MULHU_D and CV_MULHS_D have no selection either: they
+// are mulhu and mulh of the M extension, which the widening multiply above
+// requires.

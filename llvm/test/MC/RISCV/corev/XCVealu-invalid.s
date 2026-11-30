@@ -591,3 +591,15 @@ cv.mulhu.d a0, a2
 
 cv.mulhu.d a0, a2, a4, a6
 # CHECK-ERROR: :[[@LINE-1]]:24: error: invalid operand for instruction
+
+cv.mulhs.d a0, 0, a4
+# CHECK-ERROR: :[[@LINE-1]]:16: error: invalid operand for instruction
+
+cv.mulhs.d a0, a2, 0
+# CHECK-ERROR: :[[@LINE-1]]:20: error: invalid operand for instruction
+
+cv.mulhs.d a0, a2
+# CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
+
+cv.mulhs.d a0, a2, a4, a6
+# CHECK-ERROR: :[[@LINE-1]]:24: error: invalid operand for instruction
