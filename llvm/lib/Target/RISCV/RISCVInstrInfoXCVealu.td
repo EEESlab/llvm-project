@@ -212,6 +212,7 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
   def CV_MACU_D : CVInstEaluMac<0b0111001, 0b010, "cv.macu.d">, Sched<[]>;
   def CV_MAC_D : CVInstEaluMac<0b0111001, 0b000, "cv.mac.d">, Sched<[]>;
   def CV_MSUU_D : CVInstEaluMac<0b0111001, 0b011, "cv.msuu.d">, Sched<[]>;
+  def CV_MSU_D : CVInstEaluMac<0b0111001, 0b001, "cv.msu.d">, Sched<[]>;
 } // Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV"
 
 //===----------------------------------------------------------------------===//
@@ -242,8 +243,8 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 // ISD::UMUL_LOHI/SMUL_LOHI nodes, legal on RV32 with the extension and
 // selected to CV_MULU_D/CV_MULS_D as the P extension selects them to
 // WMULU/WMUL; an ADDD of a pair and a widening multiply is selected to
-// CV_MACU_D/CV_MAC_D, a SUBD of a pair and an unsigned widening multiply to
-// CV_MSUU_D, by the WMACC matcher of P (tryWideningMulAcc).
+// CV_MACU_D/CV_MAC_D, a SUBD of a pair and a widening multiply to
+// CV_MSUU_D/CV_MSU_D, by the WMACC matcher of P (tryWideningMulAcc).
 // CV_EXTWS_D and CV_EXTWZ_D have no selection: the default expansion of a
 // 64-bit extension of a word is already one instruction (the high word is a
 // srai, or zero). CV_MULHU_D and CV_MULHS_D have no selection either: they

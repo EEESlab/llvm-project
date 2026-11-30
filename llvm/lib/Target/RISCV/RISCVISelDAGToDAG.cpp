@@ -912,7 +912,7 @@ extractGPRPair(SelectionDAG *CurDAG, const SDLoc &DL, SDValue Pair) {
 
 // Try to match WMACC pattern: ADDD where one operand pair comes from a
 // widening multiply (both results of UMUL_LOHI, SMUL_LOHI, or WMULSU), or,
-// with XCVealu, SUBD where the second operand pair does (cv.msuu.d).
+// with XCVealu, SUBD where the second operand pair does (cv.msuu.d, cv.msu.d).
 bool RISCVDAGToDAGISel::tryWideningMulAcc(SDNode *Node, const SDLoc &DL) {
   assert((Node->getOpcode() == RISCVISD::ADDD ||
           Node->getOpcode() == RISCVISD::SUBD) &&
@@ -968,8 +968,9 @@ bool RISCVDAGToDAGISel::tryWideningMulAcc(SDNode *Node, const SDLoc &DL) {
     break;
   case ISD::SMUL_LOHI:
     if (IsSub)
-      return false;
-    Opc = Subtarget->hasStdExtP() ? RISCV::WMACC : RISCV::CV_MAC_D;
+      Opc = RISCV::CV_MSU_D;
+    else
+      Opc = Subtarget->hasStdExtP() ? RISCV::WMACC : RISCV::CV_MAC_D;
     break;
   case RISCVISD::WMULSU:
     assert(Subtarget->hasStdExtP() && "WMULSU without the P extension");
@@ -2547,7 +2548,7 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
   case RISCVISD::SUBD:
     // Try to match WMACC pattern: ADDD where one operand pair comes from a
     // widening multiply (cv.macu.d/cv.mac.d with XCVealu), or SUBD where the
-    // second one does (cv.msuu.d).
+    // second one does (cv.msuu.d/cv.msu.d).
     if ((Subtarget->hasStdExtP() || Subtarget->hasVendorXCVealu()) &&
         tryWideningMulAcc(Node, DL))
       return;

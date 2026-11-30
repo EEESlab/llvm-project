@@ -2474,4 +2474,27 @@ define i64 @umsu_i64_swapped(i64 %acc, i32 %a, i32 %b) {
   ret i64 %r
 }
 
+; C: acc - (long long)a * b.
+define i64 @smsu_i64(i64 %acc, i32 %a, i32 %b) {
+; XCVEALU-LABEL: smsu_i64:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.msu.d a0, a2, a3
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: smsu_i64:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mulh a4, a2, a3
+; RV32I-NEXT:    mul a2, a2, a3
+; RV32I-NEXT:    sltu a3, a0, a2
+; RV32I-NEXT:    sub a1, a1, a4
+; RV32I-NEXT:    sub a1, a1, a3
+; RV32I-NEXT:    sub a0, a0, a2
+; RV32I-NEXT:    ret
+  %ea = sext i32 %a to i64
+  %eb = sext i32 %b to i64
+  %m = mul i64 %ea, %eb
+  %r = sub i64 %acc, %m
+  ret i64 %r
+}
+
 declare i64 @llvm.ctpop.i64(i64)
