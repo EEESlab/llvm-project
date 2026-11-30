@@ -627,3 +627,15 @@ cv.mac.d a0, a2
 
 cv.mac.d a0, a2, a4, a6
 # CHECK-ERROR: :[[@LINE-1]]:22: error: invalid operand for instruction
+
+cv.msuu.d a1, a2, a4
+# CHECK-ERROR: :[[@LINE-1]]:11: error: register must be even
+
+cv.msuu.d a0, 0, a4
+# CHECK-ERROR: :[[@LINE-1]]:15: error: invalid operand for instruction
+
+cv.msuu.d a0, a2
+# CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
+
+cv.msuu.d a0, a2, a4, a6
+# CHECK-ERROR: :[[@LINE-1]]:23: error: invalid operand for instruction

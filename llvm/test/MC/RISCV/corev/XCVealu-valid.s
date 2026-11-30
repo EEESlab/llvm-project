@@ -828,3 +828,23 @@ cv.mac.d t3, t3, t4
 # CHECK-INSTR: cv.mac.d t3, t3, t4
 # CHECK-ENCODING: [0x33,0x0e,0xde,0x73]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.msuu.d a0, a2, a4
+# CHECK-INSTR: cv.msuu.d a0, a2, a4
+# CHECK-ENCODING: [0x33,0x35,0xe6,0x72]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.msuu.d sp, tp, t1
+# CHECK-INSTR: cv.msuu.d sp, tp, t1
+# CHECK-ENCODING: [0x33,0x31,0x62,0x72]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.msuu.d t5, zero, ra
+# CHECK-INSTR: cv.msuu.d t5, zero, ra
+# CHECK-ENCODING: [0x33,0x3f,0x10,0x72]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.msuu.d t3, t3, t4
+# CHECK-INSTR: cv.msuu.d t3, t3, t4
+# CHECK-ENCODING: [0x33,0x3e,0xde,0x73]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}

@@ -2427,4 +2427,51 @@ define i64 @smac_i64_chain(i32 %a, i32 %b, i32 %c, i32 %d, i64 %acc) {
   ret i64 %r
 }
 
+; C: acc - (unsigned long long)a * b, and the product on the wrong side
+; (a * b - acc: the subtraction is not commutative, no instruction).
+define i64 @umsu_i64(i64 %acc, i32 %a, i32 %b) {
+; XCVEALU-LABEL: umsu_i64:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.msuu.d a0, a2, a3
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: umsu_i64:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mulhu a4, a2, a3
+; RV32I-NEXT:    mul a2, a2, a3
+; RV32I-NEXT:    sltu a3, a0, a2
+; RV32I-NEXT:    sub a1, a1, a4
+; RV32I-NEXT:    sub a1, a1, a3
+; RV32I-NEXT:    sub a0, a0, a2
+; RV32I-NEXT:    ret
+  %ea = zext i32 %a to i64
+  %eb = zext i32 %b to i64
+  %m = mul i64 %ea, %eb
+  %r = sub i64 %acc, %m
+  ret i64 %r
+}
+
+define i64 @umsu_i64_swapped(i64 %acc, i32 %a, i32 %b) {
+; XCVEALU-LABEL: umsu_i64_swapped:
+; XCVEALU:       # %bb.0:
+; XCVEALU-NEXT:    cv.mulu.d a2, a2, a3
+; XCVEALU-NEXT:    cv.sub.d a0, a2, a0
+; XCVEALU-NEXT:    ret
+;
+; RV32I-LABEL: umsu_i64_swapped:
+; RV32I:       # %bb.0:
+; RV32I-NEXT:    mulhu a4, a2, a3
+; RV32I-NEXT:    mul a2, a2, a3
+; RV32I-NEXT:    sltu a3, a2, a0
+; RV32I-NEXT:    sub a1, a4, a1
+; RV32I-NEXT:    sub a1, a1, a3
+; RV32I-NEXT:    sub a0, a2, a0
+; RV32I-NEXT:    ret
+  %ea = zext i32 %a to i64
+  %eb = zext i32 %b to i64
+  %m = mul i64 %ea, %eb
+  %r = sub i64 %m, %acc
+  ret i64 %r
+}
+
 declare i64 @llvm.ctpop.i64(i64)

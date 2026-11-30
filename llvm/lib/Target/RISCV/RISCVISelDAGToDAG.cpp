@@ -911,9 +911,15 @@ extractGPRPair(SelectionDAG *CurDAG, const SDLoc &DL, SDValue Pair) {
 }
 
 // Try to match WMACC pattern: ADDD where one operand pair comes from a
-// widening multiply (both results of UMUL_LOHI, SMUL_LOHI, or WMULSU).
+// widening multiply (both results of UMUL_LOHI, SMUL_LOHI, or WMULSU), or,
+// with XCVealu, SUBD where the second operand pair does (cv.msuu.d).
 bool RISCVDAGToDAGISel::tryWideningMulAcc(SDNode *Node, const SDLoc &DL) {
-  assert(Node->getOpcode() == RISCVISD::ADDD && "Expected ADDD");
+  assert((Node->getOpcode() == RISCVISD::ADDD ||
+          Node->getOpcode() == RISCVISD::SUBD) &&
+         "Expected ADDD or SUBD");
+  bool IsSub = Node->getOpcode() == RISCVISD::SUBD;
+  if (IsSub && !Subtarget->hasVendorXCVealu())
+    return false;
 
   SDValue Op0Lo = Node->getOperand(0);
   SDValue Op0Hi = Node->getOperand(1);
@@ -932,8 +938,9 @@ bool RISCVDAGToDAGISel::tryWideningMulAcc(SDNode *Node, const SDLoc &DL) {
   SDNode *MulNode = nullptr;
   SDValue AddLo, AddHi;
 
-  // Check if first operand pair is a supported multiply with single use.
-  if (IsSupportedMulWithOneUse(Op0Lo, Op0Hi)) {
+  // Check if first operand pair is a supported multiply with single use (not
+  // for SUBD: the product is subtracted, the second operand).
+  if (!IsSub && IsSupportedMulWithOneUse(Op0Lo, Op0Hi)) {
     MulNode = Op0Lo.getNode();
     AddLo = Op1Lo;
     AddHi = Op1Hi;
@@ -953,14 +960,21 @@ bool RISCVDAGToDAGISel::tryWideningMulAcc(SDNode *Node, const SDLoc &DL) {
   default:
     llvm_unreachable("Unexpected multiply opcode");
   case ISD::UMUL_LOHI:
-    // With both extensions the P instruction is used.
-    Opc = Subtarget->hasStdExtP() ? RISCV::WMACCU : RISCV::CV_MACU_D;
+    // With both extensions the P instruction is used for the accumulate.
+    if (IsSub)
+      Opc = RISCV::CV_MSUU_D;
+    else
+      Opc = Subtarget->hasStdExtP() ? RISCV::WMACCU : RISCV::CV_MACU_D;
     break;
   case ISD::SMUL_LOHI:
+    if (IsSub)
+      return false;
     Opc = Subtarget->hasStdExtP() ? RISCV::WMACC : RISCV::CV_MAC_D;
     break;
   case RISCVISD::WMULSU:
     assert(Subtarget->hasStdExtP() && "WMULSU without the P extension");
+    if (IsSub)
+      return false;
     Opc = RISCV::WMACCSU;
     break;
   }
@@ -2530,15 +2544,16 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
     return;
   }
   case RISCVISD::ADDD:
+  case RISCVISD::SUBD:
     // Try to match WMACC pattern: ADDD where one operand pair comes from a
-    // widening multiply (cv.macu.d/cv.mac.d with XCVealu).
+    // widening multiply (cv.macu.d/cv.mac.d with XCVealu), or SUBD where the
+    // second one does (cv.msuu.d).
     if ((Subtarget->hasStdExtP() || Subtarget->hasVendorXCVealu()) &&
         tryWideningMulAcc(Node, DL))
       return;
 
-    // Fall through to regular ADDD selection.
+    // Fall through to regular ADDD/SUBD selection.
     [[fallthrough]];
-  case RISCVISD::SUBD:
   case RISCVISD::ANDD:
   case RISCVISD::ORD:
   case RISCVISD::XORD:
