@@ -748,3 +748,23 @@ cv.muls.d t3, t3, t4
 # CHECK-INSTR: cv.muls.d t3, t3, t4
 # CHECK-ENCODING: [0x33,0x4e,0xde,0x73]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.mulhu.d a0, a2, a4
+# CHECK-INSTR: cv.mulhu.d a0, a2, a4
+# CHECK-ENCODING: [0x33,0x75,0xe6,0x72]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.mulhu.d ra, tp, t1
+# CHECK-INSTR: cv.mulhu.d ra, tp, t1
+# CHECK-ENCODING: [0xb3,0x70,0x62,0x72]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.mulhu.d t5, zero, ra
+# CHECK-INSTR: cv.mulhu.d t5, zero, ra
+# CHECK-ENCODING: [0x33,0x7f,0x10,0x72]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
+
+cv.mulhu.d t4, t3, t3
+# CHECK-INSTR: cv.mulhu.d t4, t3, t3
+# CHECK-ENCODING: [0xb3,0x7e,0xce,0x73]
+# CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}

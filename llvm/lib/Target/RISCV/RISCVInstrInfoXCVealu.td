@@ -192,6 +192,10 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
                                Rs=GPR>, Sched<[]>;
   def CV_MULS_D : CVInstEaluRR<0b0111001, 0b100, "cv.muls.d", Commutable=1,
                                Rs=GPR>, Sched<[]>;
+  // The GAP excel calls these p.muluh.d/p.mulsh.d, the GAP gcc p.mulhu.d/
+  // p.mulhs.d: the gcc names.
+  def CV_MULHU_D : CVInstEaluRR<0b0111001, 0b111, "cv.mulhu.d", Commutable=1,
+                                Rd=GPR, Rs=GPR>, Sched<[]>;
 } // Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV"
 
 //===----------------------------------------------------------------------===//
@@ -224,4 +228,5 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
 // WMULU/WMUL.
 // CV_EXTWS_D and CV_EXTWZ_D have no selection: the default expansion of a
 // 64-bit extension of a word is already one instruction (the high word is a
-// srai, or zero).
+// srai, or zero). CV_MULHU_D has no selection either: it is mulhu of the M
+// extension, which the widening multiply above requires.
