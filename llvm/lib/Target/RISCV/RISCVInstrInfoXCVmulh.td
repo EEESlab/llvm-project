@@ -28,6 +28,8 @@ let Predicates = [HasVendorXCVmulh, IsRV32], DecoderNamespace = "XCV" in {
   def CV_MULHR  : CVInstAluRR<0b1010010, 0b011, "cv.mulhr">, Sched<[]>;
   // rd = rd + mulh(rs1, rs2): accumulate the high half of the signed product
   def CV_MULHA  : CVInstMac<0b1010100, 0b011, "cv.mulha">, Sched<[]>;
+  // rd = rd + mulh(rs1, rs2) + P[31]: accumulate the rounded high half
+  def CV_MULHAR : CVInstMac<0b1010110, 0b011, "cv.mulhar">, Sched<[]>;
 } // Predicates = [HasVendorXCVmulh, IsRV32], DecoderNamespace = "XCV"
 
 //===----------------------------------------------------------------------===//
@@ -40,4 +42,6 @@ let Predicates = [HasVendorXCVmulh, IsRV32] in {
   // instruction, as for cv.mac.
   def : Pat<(int_riscv_cv_mulh_mulha GPR:$rs1, GPR:$rs2, GPR:$rd),
             (CV_MULHA GPR:$rd, GPR:$rs1, GPR:$rs2)>;
+  def : Pat<(int_riscv_cv_mulh_mulhar GPR:$rs1, GPR:$rs2, GPR:$rd),
+            (CV_MULHAR GPR:$rd, GPR:$rs1, GPR:$rs2)>;
 } // Predicates = [HasVendorXCVmulh, IsRV32]

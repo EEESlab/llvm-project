@@ -325,4 +325,5 @@ let TargetPrefix = "riscv" in {
   def int_riscv_cv_mulh_mulhr  : ScalarCoreVAluGprGprIntrinsic;
   // mulha: (rs1, rs2, acc) -> rd
   def int_riscv_cv_mulh_mulha  : ScalarCoreVMacGprGprGprIntrinsic;
+  def int_riscv_cv_mulh_mulhar : ScalarCoreVMacGprGprGprIntrinsic;
 } // TargetPrefix = "riscv"
