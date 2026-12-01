@@ -804,6 +804,21 @@ Error RISCVISAInfo::checkDependency() {
       return getIncompatibleError("xcvealu", "zbb");
   }
 
+  // The PULPv2 encodings of xpulpv (implied by xgap9) are reused, with
+  // different instructions, by the CORE-V ALU, immediate-branch, bit
+  // manipulation, hardware-loop, MAC and SIMD extensions. The post-increment
+  // memory (xcvmem) and half-precision (xcvbf, xcvbfv, xcvhv) encodings are the
+  // same instructions under other names and may be enabled together.
+  if (Exts.count("xpulpv") != 0) {
+    static constexpr StringLiteral XpulpvOverlaps[] = {
+        {"xcvalu"}, {"xcvbi"}, {"xcvbitmanip"}, {"xcvhwlp"}, {"xcvmac"}, {"xcvsimd"},
+    };
+    StringRef PulpExt = Exts.count("xgap") != 0 ? "xgap9" : "xpulpv";
+    for (auto Ext : XpulpvOverlaps)
+      if (Exts.count(Ext.str()))
+        return getIncompatibleError(PulpExt, Ext);
+  }
+
   if (HasZcmp && HasXqccmp)
     return getIncompatibleError("zcmp", "xqccmp");
 

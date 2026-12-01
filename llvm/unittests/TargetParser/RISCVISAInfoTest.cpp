@@ -666,6 +666,23 @@ TEST(ParseArchString, RejectsConflictingExtensions) {
               "'xcvealu' and 'zbb' extensions are incompatible");
   }
 
+  for (StringRef Input : {"rv32i_xcvsimd_xpulpv", "rv32i_xpulpv_xcvsimd"}) {
+    EXPECT_EQ(toString(RISCVISAInfo::parseArchString(Input, true).takeError()),
+              "'xpulpv' and 'xcvsimd' extensions are incompatible");
+  }
+
+  for (StringRef Input : {"rv32imc_xgap9_xcvhwlp"}) {
+    EXPECT_EQ(toString(RISCVISAInfo::parseArchString(Input, true).takeError()),
+              "'xgap9' and 'xcvhwlp' extensions are incompatible");
+  }
+
+  // Same encodings, same instructions: allowed together.
+  for (StringRef Input : {"rv32imc_xgap9_xcvmem", "rv32imc_xgap9_xcvbf_xcvhv",
+                          "rv32imc_xgap9_xcvealu_xcvmulh"}) {
+    EXPECT_THAT_EXPECTED(RISCVISAInfo::parseArchString(Input, true),
+                         Succeeded());
+  }
+
   // In these ISA strings, the non-rv32 extension should be last, after an
   // underscore.
   for (StringRef Input : {

@@ -553,6 +553,16 @@
 // RV32-D-ZDINX-ER: error: invalid arch name 'rv32idzdinx',
 // RV32-D-ZFINX-ER: 'f' and 'zfinx' extensions are incompatible
 
+// RUN: not %clang --target=riscv32-unknown-elf -march=rv32imc_xgap9_xcvsimd -### %s \
+// RUN: -fsyntax-only 2>&1 | FileCheck -check-prefix=RV32-XGAP9-XCVSIMD-ER %s
+// RV32-XGAP9-XCVSIMD-ER: error: invalid arch name 'rv32imc_xgap9_xcvsimd',
+// RV32-XGAP9-XCVSIMD-ER: 'xgap9' and 'xcvsimd' extensions are incompatible
+
+// RUN: %clang --target=riscv32-unknown-elf -march=rv32imc_xgap9_xcvmem -### %s \
+// RUN: -fsyntax-only 2>&1 | FileCheck -check-prefix=RV32-XGAP9-XCVMEM %s
+// RV32-XGAP9-XCVMEM: "-target-feature" "+xcvmem"
+// RV32-XGAP9-XCVMEM-SAME: "-target-feature" "+xgap"
+
 // RUN: %clang -target riscv32-unknown-elf -march=rv32imaf -mno-fdiv -### %s \
 // RUN: -fsyntax-only 2>&1 | FileCheck -check-prefix=RV32-NOFDIV %s
 // RV32-NOFDIV: "-target-feature" "+nofdiv"
