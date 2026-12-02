@@ -492,6 +492,12 @@ void RISCV::scanSectionImpl(InputSectionBase &sec, Relocs<RelTy> rels) {
     }
       continue;
     default:
+      // PULP hardware-loop relocations, by number or by the instruction
+      // they apply to (see pulpLoopFieldBits).
+      if (pulpLoopFieldBits(type, sec.content().data() + offset)) {
+        expr = R_PC;
+        break;
+      }
       auto diag = Err(ctx);
       diag << getErrorLoc(ctx, sec.content().data() + offset);
       if (!vendor.empty()) {
