@@ -9466,12 +9466,13 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
       ISD::CondCode CCVal = cast<CondCodeSDNode>(Op.getOperand(2))->get();
 
       // A compare with a constant the 5-bit immediate of cv.slti.d/cv.sltiu.d
-      // holds (sign extended to 64 bits, for the unsigned compare too): a < C
-      // as is, a <= C as a < C+1, a >= C and a > C as the inverted a < C and
-      // a < C+1 (an xori, still shorter than the pair the swapped form would
-      // materialise). C+1 must not wrap: the largest signed or unsigned value
-      // is left out. The SLTD/SLTUD node carries the constant pair, Select
-      // picks the immediate form.
+      // holds (signed, -16 to 15, for cv.slti.d; unsigned, 0 to 31, for
+      // cv.sltiu.d, as the hardware zero extends it): a < C as is, a <= C as
+      // a < C+1, a >= C and a > C as the inverted a < C and a < C+1 (an xori,
+      // still shorter than the pair the swapped form would materialise). C+1
+      // must not wrap: the largest signed or unsigned value is left out. The
+      // SLTD/SLTUD node carries the constant pair, Select picks the immediate
+      // form.
       if (auto *C = dyn_cast<ConstantSDNode>(RHS);
           C && (CCVal == ISD::SETLT || CCVal == ISD::SETLE ||
                 CCVal == ISD::SETGE || CCVal == ISD::SETGT ||
@@ -9486,7 +9487,7 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
         if (!PlusOne || (Signed ? Imm < INT64_MAX : Imm != -1)) {
           if (PlusOne)
             Imm += 1;
-          if (isInt<5>(Imm)) {
+          if (Signed ? isInt<5>(Imm) : isUInt<5>(Imm)) {
             auto [LHSLo, LHSHi] = DAG.SplitScalar(LHS, DL, MVT::i32, MVT::i32);
             SDValue Res = DAG.getNode(
                 Signed ? RISCVISD::SLTD : RISCVISD::SLTUD, DL, VT, LHSLo,
@@ -16219,16 +16220,15 @@ void RISCVTargetLowering::ReplaceNodeResults(SDNode *N,
     // With a constant operand the default expansion is usually better: each
     // half folds with its half of the constant, nothing has to be
     // materialised. The immediate forms (cv.xori.d, cv.ori.d, cv.andi.d)
-    // win only when the constant fits their 5-bit signed immediate and the
-    // default expansion touches both words: a negative constant for xor and
-    // or (the high word gets inverted, or set to all ones), a non-negative
-    // one for and (the high word gets cleared). The node then carries the
-    // constant pair, Select picks the immediate form.
+    // hold a 5-bit unsigned immediate, zero extended to 64 bits: for xor and
+    // or they touch the low word only, like the default xori/ori, so there is
+    // nothing to gain; cv.andi.d also clears the high word, one instruction
+    // where the default expansion needs andi and li. The node then carries
+    // the constant pair, Select picks the immediate form.
     if (isa<ConstantSDNode>(N->getOperand(0)))
       break;
     if (auto *C = dyn_cast<ConstantSDNode>(N->getOperand(1))) {
-      int64_t Imm = C->getSExtValue();
-      if (!isInt<5>(Imm) || (N->getOpcode() == ISD::AND ? Imm < 0 : Imm >= 0))
+      if (N->getOpcode() != ISD::AND || !isUInt<5>(C->getSExtValue()))
         break;
     }
 

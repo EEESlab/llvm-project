@@ -2769,37 +2769,28 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
       // the two 32-bit values.
       unsigned Opc = Opcode == RISCVISD::WADDAU ? RISCV::WADDAU : RISCV::WSUBAU;
       New = CurDAG->getMachineNode(Opc, DL, MVT::Untyped, Op0, Op1Lo, Op1Hi);
-    } else if ((Opcode == RISCVISD::ADDD || Opcode == RISCVISD::XORD ||
-                Opcode == RISCVISD::ORD || Opcode == RISCVISD::ANDD) &&
-               Subtarget->hasVendorXCVealu() && isa<ConstantSDNode>(Op1Lo) &&
-               isa<ConstantSDNode>(Op1Hi) &&
+    } else if (Opcode == RISCVISD::ADDD && Subtarget->hasVendorXCVealu() &&
+               isa<ConstantSDNode>(Op1Lo) && isa<ConstantSDNode>(Op1Hi) &&
                isInt<5>(cast<ConstantSDNode>(Op1Lo)->getSExtValue()) &&
                cast<ConstantSDNode>(Op1Hi)->getSExtValue() ==
                    (cast<ConstantSDNode>(Op1Lo)->getSExtValue() < 0 ? -1 : 0)) {
-      // An add/xor/or/and of a constant the 5-bit signed immediate holds:
-      // cv.addi.d, cv.xori.d, cv.ori.d, cv.andi.d. The constant is a pair:
-      // its low word in [-16, 15] and its high word the sign of the low one.
-      unsigned Opc;
-      switch (Opcode) {
-      default:
-        llvm_unreachable("Unexpected opcode");
-      case RISCVISD::ADDD:
-        Opc = RISCV::CV_ADDI_D;
-        break;
-      case RISCVISD::XORD:
-        Opc = RISCV::CV_XORI_D;
-        break;
-      case RISCVISD::ORD:
-        Opc = RISCV::CV_ORI_D;
-        break;
-      case RISCVISD::ANDD:
-        Opc = RISCV::CV_ANDI_D;
-        break;
-      }
+      // An add of a constant the 5-bit signed immediate holds: cv.addi.d. The
+      // constant is a pair: its low word in [-16, 15] and its high word the
+      // sign of the low one.
       New = CurDAG->getMachineNode(
-          Opc, DL, MVT::Untyped, Op0,
+          RISCV::CV_ADDI_D, DL, MVT::Untyped, Op0,
           CurDAG->getSignedTargetConstant(
               cast<ConstantSDNode>(Op1Lo)->getSExtValue(), DL, MVT::i32));
+    } else if (Opcode == RISCVISD::ANDD && Subtarget->hasVendorXCVealu() &&
+               isa<ConstantSDNode>(Op1Lo) && isNullConstant(Op1Hi) &&
+               isUInt<5>(cast<ConstantSDNode>(Op1Lo)->getSExtValue())) {
+      // An and with a constant the 5-bit unsigned immediate holds: cv.andi.d.
+      // The constant is a pair: its low word in [0, 31] and its high word
+      // zero (the hardware zero extends the immediate).
+      New = CurDAG->getMachineNode(
+          RISCV::CV_ANDI_D, DL, MVT::Untyped, Op0,
+          CurDAG->getTargetConstant(
+              cast<ConstantSDNode>(Op1Lo)->getZExtValue(), DL, MVT::i32));
     } else if ((Opcode == RISCVISD::SLLD || Opcode == RISCVISD::SRLD ||
                 Opcode == RISCVISD::SRAD) &&
                isa<ConstantSDNode>(Op1Lo) && isNullConstant(Op1Hi)) {
@@ -2894,20 +2885,31 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
                                Node->getOperand(1));
     SDValue Op1Lo = Node->getOperand(2);
     SDValue Op1Hi = Node->getOperand(3);
-    if ((Opcode == RISCVISD::SLTD || Opcode == RISCVISD::SLTUD) &&
-        isa<ConstantSDNode>(Op1Lo) && isa<ConstantSDNode>(Op1Hi) &&
+    if (Opcode == RISCVISD::SLTD && isa<ConstantSDNode>(Op1Lo) &&
+        isa<ConstantSDNode>(Op1Hi) &&
         isInt<5>(cast<ConstantSDNode>(Op1Lo)->getSExtValue()) &&
         cast<ConstantSDNode>(Op1Hi)->getSExtValue() ==
             (cast<ConstantSDNode>(Op1Lo)->getSExtValue() < 0 ? -1 : 0)) {
-      // A compare with a constant the 5-bit signed immediate holds:
-      // cv.slti.d, cv.sltiu.d. The constant is a pair: its low word in
-      // [-16, 15] and its high word the sign of the low one.
-      unsigned Opc =
-          Opcode == RISCVISD::SLTD ? RISCV::CV_SLTI_D : RISCV::CV_SLTIU_D;
+      // A signed compare with a constant the 5-bit signed immediate holds:
+      // cv.slti.d. The constant is a pair: its low word in [-16, 15] and its
+      // high word the sign of the low one.
       ReplaceNode(Node, CurDAG->getMachineNode(
-                            Opc, DL, MVT::i32, Op0,
+                            RISCV::CV_SLTI_D, DL, MVT::i32, Op0,
                             CurDAG->getSignedTargetConstant(
                                 cast<ConstantSDNode>(Op1Lo)->getSExtValue(),
+                                DL, MVT::i32)));
+      return;
+    }
+    if (Opcode == RISCVISD::SLTUD && isa<ConstantSDNode>(Op1Lo) &&
+        isNullConstant(Op1Hi) &&
+        isUInt<5>(cast<ConstantSDNode>(Op1Lo)->getSExtValue())) {
+      // An unsigned compare with a constant the 5-bit unsigned immediate
+      // holds: cv.sltiu.d. The constant is a pair: its low word in [0, 31]
+      // and its high word zero (the hardware zero extends the immediate).
+      ReplaceNode(Node, CurDAG->getMachineNode(
+                            RISCV::CV_SLTIU_D, DL, MVT::i32, Op0,
+                            CurDAG->getTargetConstant(
+                                cast<ConstantSDNode>(Op1Lo)->getZExtValue(),
                                 DL, MVT::i32)));
       return;
     }

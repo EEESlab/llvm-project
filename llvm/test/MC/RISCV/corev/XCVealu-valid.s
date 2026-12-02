@@ -619,9 +619,9 @@ cv.xori.d sp, tp, 5
 # CHECK-ENCODING: [0x1b,0x41,0x52,0x20]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
-cv.xori.d t5, zero, -16
-# CHECK-INSTR: cv.xori.d t5, zero, -16
-# CHECK-ENCODING: [0x1b,0x4f,0x00,0x21]
+cv.xori.d t5, zero, 31
+# CHECK-INSTR: cv.xori.d t5, zero, 31
+# CHECK-ENCODING: [0x1b,0x4f,0xf0,0x21]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
 cv.xori.d t3, t3, 15
@@ -639,9 +639,9 @@ cv.ori.d sp, tp, 5
 # CHECK-ENCODING: [0x1b,0x61,0x52,0x20]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
-cv.ori.d t5, zero, -16
-# CHECK-INSTR: cv.ori.d t5, zero, -16
-# CHECK-ENCODING: [0x1b,0x6f,0x00,0x21]
+cv.ori.d t5, zero, 31
+# CHECK-INSTR: cv.ori.d t5, zero, 31
+# CHECK-ENCODING: [0x1b,0x6f,0xf0,0x21]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
 cv.ori.d t3, t3, 15
@@ -659,9 +659,9 @@ cv.andi.d sp, tp, 5
 # CHECK-ENCODING: [0x1b,0x71,0x52,0x20]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
-cv.andi.d t5, zero, -16
-# CHECK-INSTR: cv.andi.d t5, zero, -16
-# CHECK-ENCODING: [0x1b,0x7f,0x00,0x21]
+cv.andi.d t5, zero, 31
+# CHECK-INSTR: cv.andi.d t5, zero, 31
+# CHECK-ENCODING: [0x1b,0x7f,0xf0,0x21]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
 cv.andi.d t3, t3, 15
@@ -699,9 +699,9 @@ cv.sltiu.d ra, tp, 5
 # CHECK-ENCODING: [0x9b,0x30,0x52,0x30]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
-cv.sltiu.d t5, zero, -16
-# CHECK-INSTR: cv.sltiu.d t5, zero, -16
-# CHECK-ENCODING: [0x1b,0x3f,0x00,0x31]
+cv.sltiu.d t5, zero, 31
+# CHECK-INSTR: cv.sltiu.d t5, zero, 31
+# CHECK-ENCODING: [0x1b,0x3f,0xf0,0x31]
 # CHECK-NO-EXT: instruction requires the following: 'XCVealu' (CORE-V 64-bit ALU Operations){{$}}
 
 cv.sltiu.d t4, t3, 15

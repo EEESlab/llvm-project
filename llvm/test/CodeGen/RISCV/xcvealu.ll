@@ -274,7 +274,8 @@ define i64 @xor_i64_chain(i64 %a, i64 %b, i64 %c) {
 define i64 @xor_i64_const(i64 %a) {
 ; XCVEALU-LABEL: xor_i64_const:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    cv.xori.d a0, a0, -1
+; XCVEALU-NEXT:    not a0, a0
+; XCVEALU-NEXT:    not a1, a1
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: xor_i64_const:
@@ -1803,13 +1804,15 @@ define i64 @add_i64_imm_out(i64 %a) {
   ret i64 %r
 }
 
-; C: a ^ -5 (both words change: the immediate form), a ^ 5 (only the low
-; word: the default xori), a ^ -17 (outside the immediate). ~a is
-; xor_i64_const above.
+; C: a ^ -5 and a ^ 5 (the default xori on the low word, the high word
+; untouched or inverted: cv.xori.d, with its unsigned immediate, could only
+; replace the xori), a ^ -17 (outside the immediate). ~a is xor_i64_const
+; above.
 define i64 @xor_i64_imm_neg(i64 %a) {
 ; XCVEALU-LABEL: xor_i64_imm_neg:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    cv.xori.d a0, a0, -5
+; XCVEALU-NEXT:    xori a0, a0, -5
+; XCVEALU-NEXT:    not a1, a1
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: xor_i64_imm_neg:
@@ -1851,12 +1854,14 @@ define i64 @xor_i64_imm_out(i64 %a) {
   ret i64 %r
 }
 
-; C: a | -5 (both words change: the immediate form), a | 5 (only the low
-; word: the default ori), a | -17 (outside the immediate).
+; C: a | -5 and a | 5 (the default ori on the low word, the high word
+; untouched or set: cv.ori.d, with its unsigned immediate, could only replace
+; the ori), a | -17 (outside the immediate).
 define i64 @or_i64_imm_neg(i64 %a) {
 ; XCVEALU-LABEL: or_i64_imm_neg:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    cv.ori.d a0, a0, -5
+; XCVEALU-NEXT:    ori a0, a0, -5
+; XCVEALU-NEXT:    li a1, -1
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: or_i64_imm_neg:
@@ -1898,8 +1903,8 @@ define i64 @or_i64_imm_out(i64 %a) {
   ret i64 %r
 }
 
-; C: a & 5 (both words change: the immediate form), a & -5 (only the low
-; word: the default andi), a & 16 (outside the immediate).
+; C: a & 5 and a & 16 (both words change: the immediate form, unsigned up
+; to 31), a & -5 (only the low word: the default andi).
 define i64 @and_i64_imm_pos(i64 %a) {
 ; XCVEALU-LABEL: and_i64_imm_pos:
 ; XCVEALU:       # %bb.0:
@@ -1932,8 +1937,7 @@ define i64 @and_i64_imm_neg(i64 %a) {
 define i64 @and_i64_imm_out(i64 %a) {
 ; XCVEALU-LABEL: and_i64_imm_out:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    andi a0, a0, 16
-; XCVEALU-NEXT:    li a1, 0
+; XCVEALU-NEXT:    cv.andi.d a0, a0, 16
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: and_i64_imm_out:
@@ -2088,8 +2092,9 @@ f:
   ret i32 2
 }
 
-; C on unsigned long long: a < 5, a > 5 (the inverted a < 6), a < -5 (the
-; immediate sign extended: a huge unsigned constant), a < 16 (the pair).
+; C on unsigned long long: a < 5, a > 5 (the inverted a < 6), a < -5 (a huge
+; unsigned constant, outside the unsigned immediate: the pair), a < 16 (the
+; immediate, unsigned up to 31).
 define i32 @ult_i64_imm(i64 %a) {
 ; XCVEALU-LABEL: ult_i64_imm:
 ; XCVEALU:       # %bb.0:
@@ -2129,7 +2134,9 @@ define i32 @ugt_i64_imm(i64 %a) {
 define i32 @ult_i64_imm_neg(i64 %a) {
 ; XCVEALU-LABEL: ult_i64_imm_neg:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    cv.sltiu.d a0, a0, -5
+; XCVEALU-NEXT:    li a3, -1
+; XCVEALU-NEXT:    li a2, -5
+; XCVEALU-NEXT:    cv.sltu.d a0, a0, a2
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: ult_i64_imm_neg:
@@ -2146,9 +2153,7 @@ define i32 @ult_i64_imm_neg(i64 %a) {
 define i32 @ult_i64_imm_out(i64 %a) {
 ; XCVEALU-LABEL: ult_i64_imm_out:
 ; XCVEALU:       # %bb.0:
-; XCVEALU-NEXT:    li a2, 16
-; XCVEALU-NEXT:    li a3, 0
-; XCVEALU-NEXT:    cv.sltu.d a0, a0, a2
+; XCVEALU-NEXT:    cv.sltiu.d a0, a0, 16
 ; XCVEALU-NEXT:    ret
 ;
 ; RV32I-LABEL: ult_i64_imm_out:

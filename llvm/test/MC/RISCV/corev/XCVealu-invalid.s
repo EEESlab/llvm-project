@@ -463,14 +463,14 @@ cv.xori.d a1, a2, 5
 cv.xori.d a0, a3, 5
 # CHECK-ERROR: :[[@LINE-1]]:15: error: register must be even
 
-cv.xori.d a0, a2, 16
-# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [-16, 15]
+cv.xori.d a0, a2, 32
+# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [0, 31]
 
-cv.xori.d a0, a2, -17
-# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [-16, 15]
+cv.xori.d a0, a2, -1
+# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [0, 31]
 
 cv.xori.d a0, a2, a4
-# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [-16, 15]
+# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [0, 31]
 
 cv.xori.d a0, a2
 # CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
@@ -484,14 +484,14 @@ cv.ori.d a1, a2, 5
 cv.ori.d a0, a3, 5
 # CHECK-ERROR: :[[@LINE-1]]:14: error: register must be even
 
-cv.ori.d a0, a2, 16
-# CHECK-ERROR: :[[@LINE-1]]:18: error: immediate must be an integer in the range [-16, 15]
+cv.ori.d a0, a2, 32
+# CHECK-ERROR: :[[@LINE-1]]:18: error: immediate must be an integer in the range [0, 31]
 
-cv.ori.d a0, a2, -17
-# CHECK-ERROR: :[[@LINE-1]]:18: error: immediate must be an integer in the range [-16, 15]
+cv.ori.d a0, a2, -1
+# CHECK-ERROR: :[[@LINE-1]]:18: error: immediate must be an integer in the range [0, 31]
 
 cv.ori.d a0, a2, a4
-# CHECK-ERROR: :[[@LINE-1]]:18: error: immediate must be an integer in the range [-16, 15]
+# CHECK-ERROR: :[[@LINE-1]]:18: error: immediate must be an integer in the range [0, 31]
 
 cv.ori.d a0, a2
 # CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
@@ -505,14 +505,14 @@ cv.andi.d a1, a2, 5
 cv.andi.d a0, a3, 5
 # CHECK-ERROR: :[[@LINE-1]]:15: error: register must be even
 
-cv.andi.d a0, a2, 16
-# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [-16, 15]
+cv.andi.d a0, a2, 32
+# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [0, 31]
 
-cv.andi.d a0, a2, -17
-# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [-16, 15]
+cv.andi.d a0, a2, -1
+# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [0, 31]
 
 cv.andi.d a0, a2, a4
-# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [-16, 15]
+# CHECK-ERROR: :[[@LINE-1]]:19: error: immediate must be an integer in the range [0, 31]
 
 cv.andi.d a0, a2
 # CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction
@@ -541,14 +541,14 @@ cv.slti.d a0, a2, 5, 6
 cv.sltiu.d a0, a3, 5
 # CHECK-ERROR: :[[@LINE-1]]:16: error: register must be even
 
-cv.sltiu.d a0, a2, 16
-# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [-16, 15]
+cv.sltiu.d a0, a2, 32
+# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [0, 31]
 
-cv.sltiu.d a0, a2, -17
-# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [-16, 15]
+cv.sltiu.d a0, a2, -1
+# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [0, 31]
 
 cv.sltiu.d a0, a2, a4
-# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [-16, 15]
+# CHECK-ERROR: :[[@LINE-1]]:20: error: immediate must be an integer in the range [0, 31]
 
 cv.sltiu.d a0, a2
 # CHECK-ERROR: :[[@LINE-1]]:1: error: too few operands for instruction

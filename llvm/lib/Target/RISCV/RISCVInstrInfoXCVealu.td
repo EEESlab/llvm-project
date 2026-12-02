@@ -112,9 +112,10 @@ class CVInstEaluR<bits<7> funct7, bits<3> funct3, string opcodestr,
 
 // rd = rs1(pair) op imm5: the format of the RV64 W shifts (RVInstIShiftW, a
 // funct7 over a 5-bit immediate in the rs2 field), with the source a register
-// pair. The shifts are in the OP-IMM space with an unsigned immediate; the
-// other forms in OP-IMM-32 (free on RV32) with a signed one. rd is a pair, or
-// a GPR for the comparisons.
+// pair. The shifts are in the OP-IMM space; the other forms in OP-IMM-32 (free
+// on RV32). The immediate is signed for cv.addi.d and cv.slti.d, unsigned for
+// the rest (the hardware zero extends it: cv.xori.d, cv.ori.d, cv.andi.d and
+// cv.sltiu.d take 0 to 31). rd is a pair, or a GPR for the comparisons.
 class CVInstEaluRI<bits<7> funct7, bits<3> funct3, string opcodestr,
                    RISCVOpcode opcode = OPC_OP_IMM, DAGOperand ImmTy = uimm5,
                    DAGOperand Rd = GPRPairRV32>
@@ -188,16 +189,16 @@ let Predicates = [HasVendorXCVealu, IsRV32], DecoderNamespace = "XCV" in {
   def CV_ADDI_D : CVInstEaluRI<0b0010001, 0b001, "cv.addi.d", ImmTy=simm5>,
                   Sched<[]>;
   def CV_XORI_D : CVInstEaluRI<0b0010000, 0b100, "cv.xori.d",
-                               opcode=OPC_OP_IMM_32, ImmTy=simm5>, Sched<[]>;
+                               opcode=OPC_OP_IMM_32>, Sched<[]>;
   def CV_ORI_D : CVInstEaluRI<0b0010000, 0b110, "cv.ori.d",
-                              opcode=OPC_OP_IMM_32, ImmTy=simm5>, Sched<[]>;
+                              opcode=OPC_OP_IMM_32>, Sched<[]>;
   def CV_ANDI_D : CVInstEaluRI<0b0010000, 0b111, "cv.andi.d",
-                               opcode=OPC_OP_IMM_32, ImmTy=simm5>, Sched<[]>;
+                               opcode=OPC_OP_IMM_32>, Sched<[]>;
   def CV_SLTI_D : CVInstEaluRI<0b0011000, 0b010, "cv.slti.d",
                                opcode=OPC_OP_IMM_32, ImmTy=simm5, Rd=GPR>,
                   Sched<[]>;
   def CV_SLTIU_D : CVInstEaluRI<0b0011000, 0b011, "cv.sltiu.d",
-                                opcode=OPC_OP_IMM_32, ImmTy=simm5, Rd=GPR>,
+                                opcode=OPC_OP_IMM_32, Rd=GPR>,
                    Sched<[]>;
   def CV_MULU_D : CVInstEaluRR<0b0111001, 0b101, "cv.mulu.d", Commutable=1,
                                Rs=GPR>, Sched<[]>;
