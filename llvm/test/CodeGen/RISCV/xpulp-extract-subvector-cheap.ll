@@ -11,29 +11,29 @@
 define <2 x i16> @deint_v4i16(ptr %p) nounwind {
 ; XPULPV-LABEL: deint_v4i16:
 ; XPULPV:       # %bb.0:
-; XPULPV-NEXT:    lhu a1, 0(a0)
-; XPULPV-NEXT:    lhu a2, 4(a0)
-; XPULPV-NEXT:    lhu a3, 6(a0)
-; XPULPV-NEXT:    lhu a0, 2(a0)
-; XPULPV-NEXT:    pv.pack.h a1, a2, a1
-; XPULPV-NEXT:    lui a2, 48
+; XPULPV-NEXT:    lui a1, 48
+; XPULPV-NEXT:    lhu a2, 6(a0)
+; XPULPV-NEXT:    lhu a3, 2(a0)
+; XPULPV-NEXT:    lhu a4, 0(a0)
+; XPULPV-NEXT:    lhu a0, 4(a0)
+; XPULPV-NEXT:    slli a2, a2, 16
 ; XPULPV-NEXT:    slli a3, a3, 16
-; XPULPV-NEXT:    slli a0, a0, 16
-; XPULPV-NEXT:    addi a2, a2, 1
-; XPULPV-NEXT:    pv.shuffle2.h a0, a3, a2
-; XPULPV-NEXT:    pv.add.h a0, a1, a0
+; XPULPV-NEXT:    addi a1, a1, 1
+; XPULPV-NEXT:    pv.pack.h a0, a0, a4
+; XPULPV-NEXT:    pv.shuffle2.h a3, a2, a1
+; XPULPV-NEXT:    pv.add.h a0, a0, a3
 ; XPULPV-NEXT:    ret
 ;
 ; GAP9-LABEL: deint_v4i16:
 ; GAP9:       # %bb.0:
-; GAP9-NEXT:    lhu a1, 0(a0)
-; GAP9-NEXT:    lhu a2, 2(a0)
-; GAP9-NEXT:    lhu a3, 6(a0)
+; GAP9-NEXT:    lhu a1, 2(a0)
+; GAP9-NEXT:    lhu a2, 6(a0)
+; GAP9-NEXT:    lhu a3, 0(a0)
 ; GAP9-NEXT:    lhu a0, 4(a0)
+; GAP9-NEXT:    slli a1, a1, 16
 ; GAP9-NEXT:    slli a2, a2, 16
-; GAP9-NEXT:    slli a3, a3, 16
-; GAP9-NEXT:    pv.pack.h a0, a0, a1
-; GAP9-NEXT:    pv.pack.h.h a1, a3, a2
+; GAP9-NEXT:    pv.pack.h a0, a0, a3
+; GAP9-NEXT:    pv.pack.h.h a1, a2, a1
 ; GAP9-NEXT:    pv.add.h a0, a0, a1
 ; GAP9-NEXT:    ret
   %w = load <4 x i16>, ptr %p, align 2
@@ -50,12 +50,12 @@ define <4 x i8> @deint_v8i8(ptr %p) nounwind {
 ; CHECK-NEXT:    lw a0, 4(a0)
 ; CHECK-NEXT:    lui a2, 24640
 ; CHECK-NEXT:    addi a2, a2, 512
-; CHECK-NEXT:    mv a3, a1
-; CHECK-NEXT:    pv.shuffle2.b a3, a0, a2
-; CHECK-NEXT:    lui a2, 28752
-; CHECK-NEXT:    addi a2, a2, 769
-; CHECK-NEXT:    pv.shuffle2.b a1, a0, a2
-; CHECK-NEXT:    pv.add.b a0, a3, a1
+; CHECK-NEXT:    lui a3, 28752
+; CHECK-NEXT:    mv a4, a1
+; CHECK-NEXT:    addi a3, a3, 769
+; CHECK-NEXT:    pv.shuffle2.b a4, a0, a2
+; CHECK-NEXT:    pv.shuffle2.b a1, a0, a3
+; CHECK-NEXT:    pv.add.b a0, a4, a1
 ; CHECK-NEXT:    ret
   %w = load <8 x i8>, ptr %p, align 4
   %e = shufflevector <8 x i8> %w, <8 x i8> poison, <4 x i32> <i32 0, i32 2, i32 4, i32 6>

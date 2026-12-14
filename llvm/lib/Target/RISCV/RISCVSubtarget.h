@@ -378,8 +378,12 @@ public:
     return isXCVhvPackedType(VT) || isXCVbfvPackedType(VT);
   }
   // PULP Xpulpv2: v2i16 and v4i8 held in one GPR, passed like an XLenVT.
+  // The PULP packed vectors held in one GPR: v2i16 / v4i8 (Xpulpv2) and the
+  // GAP9 Xpulpfvec v2f16 / v2bf16 when they are legal.
   bool isPulpPackedType(MVT VT) const {
-    return hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8);
+    return (hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8)) ||
+           (VT == MVT::v2f16 && hasPULPV2F16()) ||
+           (VT == MVT::v2bf16 && hasPULPV2BF16());
   }
   bool isPExtPackedDoubleType(MVT VT) const;
 

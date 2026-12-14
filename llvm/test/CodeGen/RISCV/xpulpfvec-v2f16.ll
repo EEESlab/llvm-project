@@ -459,10 +459,10 @@ define <2 x i1> @fcmp_olt(<2 x half> %a, <2 x half> %b) {
 ; CHECK-NEXT:    flt.h a2, a0, a1
 ; CHECK-NEXT:    pv.extract.h a1, a1, 1
 ; CHECK-NEXT:    pv.extract.h a0, a0, 1
-; CHECK-NEXT:    neg a2, a2
 ; CHECK-NEXT:    flt.h a0, a0, a1
+; CHECK-NEXT:    neg a1, a2
 ; CHECK-NEXT:    neg a0, a0
-; CHECK-NEXT:    pv.pack.h a0, a0, a2
+; CHECK-NEXT:    pv.pack.h a0, a0, a1
 ; CHECK-NEXT:    ret
   %r = fcmp olt <2 x half> %a, %b
   ret <2 x i1> %r
@@ -507,10 +507,10 @@ define <2 x half> @sitofp(<2 x i16> %a) {
 define <2 x i16> @fptosi(<2 x half> %a) {
 ; CHECK-LABEL: fptosi:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    fcvt.w.h a1, a0, rtz
-; CHECK-NEXT:    pv.extract.h a0, a0, 1
+; CHECK-NEXT:    pv.extract.h a1, a0, 1
 ; CHECK-NEXT:    fcvt.w.h a0, a0, rtz
-; CHECK-NEXT:    pv.pack.h a0, a0, a1
+; CHECK-NEXT:    fcvt.w.h a1, a1, rtz
+; CHECK-NEXT:    pv.pack.h a0, a1, a0
 ; CHECK-NEXT:    ret
   %r = fptosi <2 x half> %a to <2 x i16>
   ret <2 x i16> %r
