@@ -2134,6 +2134,12 @@ def PV_CPLXMUL_H_I      : Pulp_ALU_rr_wb<0b0101011, 0b000, OPC_OP_V, "pv.cplxmul
 def PV_CPLXMUL_H_I_DIV2 : Pulp_ALU_rr_wb<0b0101011, 0b010, OPC_OP_V, "pv.cplxmul.h.i.div2", GPRAV2>;
 def PV_CPLXMUL_H_I_DIV4 : Pulp_ALU_rr_wb<0b0101011, 0b100, OPC_OP_V, "pv.cplxmul.h.i.div4", GPRAV2>;
 def PV_CPLXMUL_H_I_DIV8 : Pulp_ALU_rr_wb<0b0101011, 0b110, OPC_OP_V, "pv.cplxmul.h.i.div8", GPRAV2>;
+
+// pv.pack.h.h rd, rs1, rs2: rd = {rs1[31:16], rs2[31:16]} (the high-half
+// counterpart of pv.pack.h, which packs the low halves). GVSoC
+// gap9_VEC_PACK_SC_H_16 / lib_VEC_PACK_SC_H_16; encoding from GAP9 GNU as.
+// Used to select the two-input v2i16/v2f16 shuffle <1,3>.
+def PV_PACK_H_H : Pulp_ALU_rr<0b1101001, 0b000, OPC_OP_V, "pv.pack.h.h", GPR, GPR, GPRAV2>;
 } // Predicates = [IsRV32, HasVendorXgap9], DecoderNamespace = "RV32Xgap9"
 
 // Builtins (element 0 = bits 15:0 = real part, element 1 = imaginary part).
