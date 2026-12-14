@@ -609,6 +609,27 @@ def GPRAV2 : RegisterClass<"RISCV", [v2i16], 32, (add
     (sequence "X%u", 0, 4)
   )>;
 
+// Xpulpfvec packed 2 x bfloat16 (v2bf16, GCC's v2ah) and 2 x binary16
+// (v2f16, GCC's v2h) held in a GPR. Same members as GPRAV2, and their names
+// sort between GPRAV2 and GPRAV4 for the reason given above.
+def GPRAV2BF16 : RegisterClass<"RISCV", [v2bf16], 32, (add
+    (sequence "X%u", 10, 17),
+    (sequence "X%u", 5, 7),
+    (sequence "X%u", 28, 31),
+    (sequence "X%u", 8, 9),
+    (sequence "X%u", 18, 27),
+    (sequence "X%u", 0, 4)
+  )>;
+
+def GPRAV2F16 : RegisterClass<"RISCV", [v2f16], 32, (add
+    (sequence "X%u", 10, 17),
+    (sequence "X%u", 5, 7),
+    (sequence "X%u", 28, 31),
+    (sequence "X%u", 8, 9),
+    (sequence "X%u", 18, 27),
+    (sequence "X%u", 0, 4)
+  )>;
+
 def GPRAV4 : RegisterClass<"RISCV", [v4i8], 32, (add
     (sequence "X%u", 10, 17),
     (sequence "X%u", 5, 7),
