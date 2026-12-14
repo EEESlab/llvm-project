@@ -1668,6 +1668,29 @@ bool RISCVDAGToDAGISel::tryPulpVectorShuffle(SDNode *Node) {
     return true;
   }
 
+  // Two-input v2i16 shuffles taking the same half of each lane: pv.pack.h
+  // (low halves) and, on GAP9, pv.pack.h.h (high halves) do them in one
+  // non-destructive instruction, where pv.shuffle2.h needs the selector in a
+  // register and ties rD (a copy when Vec0 stays live, as in complex
+  // multiplies). pv.pack.h{.h} rd, rs1, rs2 puts rs1's half in lane 1 and
+  // rs2's in lane 0. An undef lane takes the parity of the other one.
+  if (VT == MVT::v2i16) {
+    int M0 = Shuffle->getMaskElt(0), M1 = Shuffle->getMaskElt(1);
+    if (M0 < 0)
+      M0 = M1 < 0 ? 0 : (M1 & 1);
+    if (M1 < 0)
+      M1 = 2 | (M0 & 1);
+    bool Hi = M0 & 1;
+    if ((M1 & 1) == Hi && (!Hi || Subtarget->hasVendorXgap9())) {
+      SDValue Lane0 = M0 < 2 ? Vec0 : Vec1;
+      SDValue Lane1 = M1 < 2 ? Vec0 : Vec1;
+      ReplaceNode(Node, CurDAG->getMachineNode(Hi ? RISCV::PV_PACK_H_H
+                                                  : RISCV::PV_PACK_H,
+                                               DL, VT, Lane1, Lane0));
+      return true;
+    }
+  }
+
   // pv.shuffle2.{h,b} rD, rs1, rs2: result lane i is lane (rs2[i] mod N) of
   // rs1 if bit log2(N) of rs2[i] is set, else of rD (N = 2 or 4 lanes). With
   // Vec0 in rD and Vec1 in rs1, each shufflevector index (0..2N-1) is the
