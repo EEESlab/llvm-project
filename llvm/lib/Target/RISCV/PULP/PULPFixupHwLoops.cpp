@@ -428,9 +428,14 @@ bool PULPFixupHwLoops::fixupLoopPreheader(MachineFunction &MF) {
 // is not used between setup and the end of lastBlock AND the first use of the
 // register after lastBlock is a write-only (no dependency on old value). The
 // instructions that operate on the bump register throughout the loop are
-// inserted into regUsers.
+// inserted into regUsers. Debug instructions are not users: they must not
+// change the generated code (otherwise compiling with -g keeps the bump in
+// the loop). The ones that refer to bumpReg inside the loop are returned in
+// dbgUsers, so that the caller can mark them undef if it removes the bump.
 bool fixupBump(MachineBasicBlock *lastBlock, MachineInstr *setup,
-               unsigned bumpReg, std::set<MachineInstr *> &regUsers) {
+               unsigned bumpReg, std::set<MachineInstr *> &regUsers,
+               std::set<MachineInstr *> &dbgUsers,
+               const TargetRegisterInfo *TRI) {
 
   std::set<MachineBasicBlock *> visited;
   std::set<MachineInstr *> tmpRegUsers;
@@ -459,10 +464,14 @@ bool fixupBump(MachineBasicBlock *lastBlock, MachineInstr *setup,
       }
       for (unsigned i = 0; i < MII->getNumOperands(); i++) {
         MachineOperand &MOp = MII->getOperand(i);
-        if (MOp.isReg()) {
-          if (MOp.getReg() == bumpReg) {
+        // Compare with regsOverlap: with Zhinx a use of the bump register
+        // can be through one of its sub-registers (e.g. x14_h).
+        if (MOp.isReg() && MOp.getReg() &&
+            TRI->regsOverlap(MOp.getReg(), bumpReg)) {
+          if (MII->isDebugInstr())
+            dbgUsers.insert(MII);
+          else
             tmpRegUsers.insert(MII);
-          }
         }
       }
     }
@@ -495,9 +504,12 @@ bool fixupBump(MachineBasicBlock *lastBlock, MachineInstr *setup,
     // Check for uses
     bool found = false;
     for (MachineInstr &MI : *MBB) {
-      // If this is a read of the register, and we have not yet encountered a
-      // write, then it is not safe to remove this register.
-      alwaysWrite &= !MI.readsRegister(bumpReg, /*TRI=*/nullptr);
+      if (MI.isDebugInstr())
+        continue;
+      // If this is a read of the register (or of one of its sub-registers),
+      // and we have not yet encountered a write, then it is not safe to
+      // remove this register.
+      alwaysWrite &= !MI.readsRegister(bumpReg, TRI);
       if (MI.modifiesRegister(bumpReg, nullptr)) {
         // We do not need to continue searching, the old value is killed here.
         found = true;
@@ -609,7 +621,11 @@ bool PULPFixupHwLoops::fixupLoopLatch(MachineFunction &MF) {
                 MachineOperand &MO = LastI->getOperand(i);
                 if (MO.isReg()) {
                   std::set<MachineInstr *> regUsers;
-                  if (fixupBump(LastMBB, &MI, MO.getReg(), regUsers)) {
+                  std::set<MachineInstr *> dbgUsers;
+                  if (MO.getReg() == RISCV::X0)
+                    continue;
+                  if (fixupBump(LastMBB, &MI, MO.getReg(), regUsers, dbgUsers,
+                                MF.getSubtarget().getRegisterInfo())) {
                     // Remove the LastI from regUsers, since this instruction is
                     // handled separately.
                     if (regUsers.count(&(*LastI)) > 0) {
@@ -654,6 +670,15 @@ bool PULPFixupHwLoops::fixupLoopLatch(MachineFunction &MF) {
                             //        fixup.
                           } else {
                             toRemove.insert(Cand);
+                            // The register no longer holds the counter.
+                            for (MachineInstr *DbgMI : dbgUsers)
+                              for (MachineOperand &DMO : DbgMI->operands())
+                                if (DMO.isReg() && DMO.getReg() &&
+                                    MF.getSubtarget()
+                                        .getRegisterInfo()
+                                        ->regsOverlap(DMO.getReg(),
+                                                      MO.getReg()))
+                                  DMO.setReg(0U);
                           }
                         }
                       }
