@@ -3170,6 +3170,22 @@ void RISCVTTIImpl::getUnrollingPreferences(
   //       would apply to all settings below to enable performance.
 
 
+  // PULP (GAP9): do not unroll a loop that contains other loops (unless a
+  // pragma asks for it). Each copy duplicates the inner loop with its
+  // hardware-loop setup, for no gain: the inner loop runs as a zero-overhead
+  // hardware loop either way. The copies grow the code that the cluster
+  // cores fetch through their small shared instruction cache, which a DSP
+  // kernel typically finds cold at each call: e.g. FFT Radix2FFT_DIF_Par_f16
+  // got 40% more code than with GAP9 GCC (which does not unroll these
+  // loops) and ~400 cycles of extra instruction-cache misses per call.
+  if (ST->hasPULPExtV2() && !L->isInnermost()) {
+    BasicTTIImplBase::getUnrollingPreferences(L, SE, UP, ORE);
+    UP.Threshold = 0;
+    UP.PartialThreshold = 0;
+    UP.Partial = UP.Runtime = UP.UpperBound = false;
+    return;
+  }
+
   if (ST->enableDefaultUnroll())
     return BasicTTIImplBase::getUnrollingPreferences(L, SE, UP, ORE);
 
