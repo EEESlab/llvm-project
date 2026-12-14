@@ -164,6 +164,13 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     addRegisterClass(MVT::v2i16, &RISCV::GPRAV2RegClass);
     addRegisterClass(MVT::v4i8, &RISCV::GPRAV4RegClass);
   }
+  // GAP9 Xpulpfvec: packed 2 x binary16 (GCC's v2h) and 2 x bfloat16 (GCC's
+  // v2ah) in a GPR. The .h forms need Zhinx (binary16 lanes), the .ah forms
+  // Xpulpf16alt (bfloat16 lanes).
+  if (Subtarget.hasPULPV2F16())
+    addRegisterClass(MVT::v2f16, &RISCV::GPRAV2F16RegClass);
+  if (Subtarget.hasPULPV2BF16())
+    addRegisterClass(MVT::v2bf16, &RISCV::GPRAV2BF16RegClass);
 
   static const MVT::SimpleValueType BoolVecVTs[] = {
       MVT::nxv1i1,  MVT::nxv2i1,  MVT::nxv4i1, MVT::nxv8i1,
@@ -1193,6 +1200,55 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     setBooleanVectorContents(ZeroOrNegativeOneBooleanContent);
   }
 
+  // GAP9 Xpulpfvec v2f16 and v2bf16 (RISCVInstrInfoXpulpfloat.td): only what
+  // the packed .h / .ah instructions do is Legal; everything else is
+  // expanded, i.e. unrolled into the scalar Zhinx / Xpulpf16alt
+  // instructions, as before they were legal types. The lane operations are
+  // done on v2i16 (lowerPULPV2F16LaneOp). Loads, stores and scalar-condition
+  // selects are those of the i32 in the GPR, like v2i16 (so p.lw
+  // post-increment loads apply too).
+  for (MVT VT : {MVT::v2f16, MVT::v2bf16}) {
+    if (VT == MVT::v2f16 ? !Subtarget.hasPULPV2F16()
+                         : !Subtarget.hasPULPV2BF16())
+      continue;
+    for (unsigned Op = 0; Op < ISD::BUILTIN_OP_END; ++Op)
+      setOperationAction(Op, VT, Expand);
+    // SPLAT_VECTOR is the canonical splat (the DAG combiner turns a splat
+    // BUILD_VECTOR into it): the scalar operand of the .r instructions.
+    setOperationAction({ISD::UNDEF, ISD::FREEZE, ISD::BITCAST,
+                        ISD::SPLAT_VECTOR},
+                       VT, Legal);
+    setOperationAction({ISD::FADD, ISD::FSUB, ISD::FMUL, ISD::FMA,
+                        ISD::STRICT_FADD, ISD::STRICT_FSUB, ISD::STRICT_FMUL,
+                        ISD::STRICT_FMA, ISD::FMINNUM, ISD::FMAXNUM, ISD::FNEG,
+                        ISD::FABS, ISD::FCOPYSIGN},
+                       VT, Legal);
+    setOperationAction({ISD::BUILD_VECTOR, ISD::SCALAR_TO_VECTOR,
+                        ISD::EXTRACT_VECTOR_ELT,
+                        ISD::INSERT_VECTOR_ELT, ISD::VECTOR_SHUFFLE},
+                       VT, Custom);
+    setOperationPromotedToType(ISD::LOAD, VT, MVT::i32);
+    setOperationPromotedToType(ISD::STORE, VT, MVT::i32);
+    setOperationPromotedToType(ISD::SELECT, VT, MVT::i32);
+    // As for v2i16: the post-increment p.lw / p.sw are formed on the i32
+    // the access is promoted to (getPostIndexedAddressParts takes no
+    // vector), but Legal here tells LoopStrengthReduce (isIndexedLoadLegal)
+    // that the access can post-increment its pointer. Without it, LSR
+    // narrows a too complex search space (NarrowSearchSpaceByFilterPostInc
+    // skips these uses) into one shared index plus an add per pointer.
+    setIndexedLoadAction(ISD::POST_INC, VT, Legal);
+    setIndexedStoreAction(ISD::POST_INC, VT, Legal);
+    // v2i16 <-> v2f16 / v2bf16 conversions take their action from the v2i16
+    // side (the integer operand of [SU]INT_TO_FP, the result of
+    // FP_TO_[SU]INT), which defaults to Legal; vfcvt is not selected, unroll
+    // them.
+    setOperationAction({ISD::SINT_TO_FP, ISD::UINT_TO_FP, ISD::FP_TO_SINT,
+                        ISD::FP_TO_UINT, ISD::FP_TO_SINT_SAT,
+                        ISD::FP_TO_UINT_SAT, ISD::STRICT_SINT_TO_FP,
+                        ISD::STRICT_UINT_TO_FP, ISD::STRICT_FP_TO_SINT,
+                        ISD::STRICT_FP_TO_UINT},
+                       MVT::v2i16, Expand);
+  }
 
   if (Subtarget.hasStdExtZalrsc()) {
     setMaxAtomicSizeInBitsSupported(Subtarget.getXLen());
@@ -8399,6 +8455,94 @@ static SDValue lowerXCVsimdVectorOp(SDValue Op, SelectionDAG &DAG,
   llvm_unreachable("Unexpected XCVsimd vector operation");
 }
 
+// GAP9 Xpulpfvec v2f16 / v2bf16 lane operations, done on the v2i16 in the
+// same GPR so that they select the PULP pv.pack.h / pv.extract.h /
+// pv.insert.h / pv.shuffle* instructions. An f16 / bf16 lane moves to and
+// from the low 16 bits of an XLen GPR with FMV_X_ANYEXTH / FMV_H_X, which
+// with Zhinx / Xpulpf16alt are only sub-register copies. A splat is a
+// SPLAT_VECTOR (Legal): the scalar operand of the .r instructions, or a
+// pv.pack.h of the scalar with itself.
+static SDValue lowerPULPV2F16LaneOp(SDValue Op, SelectionDAG &DAG,
+                                    const RISCVSubtarget &Subtarget) {
+  SDLoc DL(Op);
+  const MVT XLenVT = Subtarget.getXLenVT();
+  // The packed type (v2f16 or v2bf16) and its lane type (f16 or bf16).
+  const MVT VecVT = Op.getOpcode() == ISD::EXTRACT_VECTOR_ELT
+                        ? Op.getOperand(0).getSimpleValueType()
+                        : Op.getSimpleValueType();
+  const MVT EltVT = VecVT.getVectorElementType();
+  auto toV2I16 = [&](SDValue V) { return DAG.getBitcast(MVT::v2i16, V); };
+  auto toV2F16 = [&](SDValue V) { return DAG.getBitcast(VecVT, V); };
+  auto laneToGPR = [&](SDValue H) {
+    if (H.isUndef())
+      return DAG.getUNDEF(XLenVT);
+    return DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, XLenVT, H);
+  };
+
+  switch (Op.getOpcode()) {
+  default:
+    llvm_unreachable("unexpected v2f16 / v2bf16 operation");
+  case ISD::BUILD_VECTOR: {
+    SDValue Lo = Op.getOperand(0), Hi = Op.getOperand(1);
+    // Constant (or undef) lanes: the 32-bit immediate, e.g. 0 for {0, 0}.
+    auto constBits = [](SDValue H, uint32_t &Bits) {
+      if (H.isUndef()) {
+        Bits = 0;
+        return true;
+      }
+      auto *C = dyn_cast<ConstantFPSDNode>(H);
+      if (!C)
+        return false;
+      Bits = C->getValueAPF().bitcastToAPInt().getZExtValue();
+      return true;
+    };
+    uint32_t LoBits, HiBits;
+    if (constBits(Lo, LoBits) && constBits(Hi, HiBits))
+      return toV2F16(
+          DAG.getConstant(LoBits | (HiBits << 16), DL, XLenVT));
+    if (Lo == Hi)
+      return DAG.getNode(ISD::SPLAT_VECTOR, DL, VecVT, Lo);
+    return toV2F16(DAG.getNode(ISD::BUILD_VECTOR, DL, MVT::v2i16,
+                               laneToGPR(Lo), laneToGPR(Hi)));
+  }
+  case ISD::SCALAR_TO_VECTOR:
+    return toV2F16(laneToGPR(Op.getOperand(0)));
+  case ISD::EXTRACT_VECTOR_ELT: {
+    SDValue Vec = Op.getOperand(0), Idx = Op.getOperand(1);
+    SDValue Lane;
+    // Lane 0 is already the low half of the GPR.
+    if (isNullConstant(Idx))
+      Lane = DAG.getBitcast(XLenVT, Vec);
+    else
+      Lane = DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, XLenVT, toV2I16(Vec),
+                         Idx);
+    return DAG.getNode(RISCVISD::FMV_H_X, DL, EltVT, Lane);
+  }
+  case ISD::INSERT_VECTOR_ELT:
+    return toV2F16(DAG.getNode(ISD::INSERT_VECTOR_ELT, DL, MVT::v2i16,
+                               toV2I16(Op.getOperand(0)),
+                               laneToGPR(Op.getOperand(1)),
+                               Op.getOperand(2)));
+  case ISD::VECTOR_SHUFFLE: {
+    auto *SVN = cast<ShuffleVectorSDNode>(Op.getNode());
+    // A splat is the SPLAT_VECTOR of the lane. Not a v2i16 splat shuffle:
+    // the DAG combiner folds bitcast(shuffle(bitcast)) back into a v2f16
+    // (v2bf16) shuffle, which would be lowered again, forever.
+    if (SVN->isSplat()) {
+      int Idx = SVN->getSplatIndex();
+      SDValue Src = Op.getOperand(Idx / 2);
+      SDValue Lane = DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, EltVT, Src,
+                                 DAG.getVectorIdxConstant(Idx % 2, DL));
+      return DAG.getNode(ISD::SPLAT_VECTOR, DL, VecVT, Lane);
+    }
+    return toV2F16(DAG.getVectorShuffle(MVT::v2i16, DL,
+                                        toV2I16(Op.getOperand(0)),
+                                        toV2I16(Op.getOperand(1)),
+                                        SVN->getMask()));
+  }
+  }
+}
+
 SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
                                             SelectionDAG &DAG) const {
   if (SDValue V = lowerXCVsimdVectorOp(Op, DAG, Subtarget))
@@ -8425,6 +8569,28 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
       VT = Op.getOperand(0).getSimpleValueType();
     if (Subtarget.isXCVPackedFPType(VT))
       return lowerXCVPackedFPOp(Op, DAG);
+  }
+
+  if (Subtarget.hasPULPV2F16() || Subtarget.hasPULPV2BF16()) {
+    auto isPacked = [&](EVT VT) {
+      return (VT == MVT::v2f16 && Subtarget.hasPULPV2F16()) ||
+             (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16());
+    };
+    switch (Op.getOpcode()) {
+    case ISD::EXTRACT_VECTOR_ELT:
+      if (isPacked(Op.getOperand(0).getValueType()))
+        return lowerPULPV2F16LaneOp(Op, DAG, Subtarget);
+      break;
+    case ISD::BUILD_VECTOR:
+    case ISD::SCALAR_TO_VECTOR:
+    case ISD::INSERT_VECTOR_ELT:
+    case ISD::VECTOR_SHUFFLE:
+      if (isPacked(Op.getValueType()))
+        return lowerPULPV2F16LaneOp(Op, DAG, Subtarget);
+      break;
+    default:
+      break;
+    }
   }
 
   switch (Op.getOpcode()) {
@@ -27121,6 +27287,11 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
           return std::make_pair(0U, VT == MVT::v2f16
                                         ? &RISCV::GPRV2F16RegClass
                                         : &RISCV::GPRV2BF16RegClass);
+        // GAP9 Xpulpfvec: legal v2f16 (Zhinx) / v2bf16 (Xpulpf16alt).
+        if (VT == MVT::v2f16 && Subtarget.hasPULPV2F16())
+          return std::make_pair(0U, &RISCV::GPRAV2F16RegClass);
+        if (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16())
+          return std::make_pair(0U, &RISCV::GPRAV2BF16RegClass);
         return std::make_pair(0U, &RISCV::GPRNoX0RegClass);
       }
       // TODO: Support fixed vectors up to XLen for P extension?
@@ -27967,14 +28138,19 @@ bool RISCVTargetLowering::isFMAFasterThanFMulAndFAdd(const MachineFunction &MF,
 
   switch (SVT.getSimpleVT().SimpleTy) {
   case MVT::bf16:
-    // CORE-V XCVbf / XCVbfv: cv.fmadd.bf16, cv.vfmac.bf16.
+    // CORE-V XCVbf / XCVbfv: cv.fmadd.bf16, cv.vfmac.bf16. GAP9 Xpulpfvec:
+    // vfmac.ah.
     if (VT.isVector())
-      return VT == MVT::v2bf16 && Subtarget.hasXCVbfvPackedType();
+      return VT == MVT::v2bf16 &&
+             (Subtarget.hasXCVbfvPackedType() || Subtarget.hasPULPV2BF16());
     return Subtarget.hasVendorXCVbf() || Subtarget.hasVendorXpulpf16alt();
   case MVT::f16:
     // CORE-V Xcvhv: cv.vfmac.h.
     if (VT.isVector() && Subtarget.hasXCVhvPackedType())
       return VT == MVT::v2f16;
+    // GAP9 Xpulpfvec: vfmac.h is a fused multiply-add of the two lanes.
+    if (VT == MVT::v2f16 && Subtarget.hasPULPV2F16())
+      return true;
     return VT.isVector() ? Subtarget.hasVInstructionsF16()
                          : Subtarget.hasStdExtZfhOrZhinx();
   case MVT::f32:
@@ -28124,13 +28300,16 @@ bool RISCVTargetLowering::allowsMisalignedMemoryAccesses(
     return Subtarget.enableUnalignedScalarMem();
   }
 
-  // PULP packed SIMD: v2i16 and v4i8 live in GPRs and are loaded/stored as a
-  // plain 32-bit lw/sw (LOAD/STORE are promoted to i32 above), so they have
-  // exactly the alignment rules of an i32 scalar access, not the RVV
-  // element-alignment rule below. Answering "element aligned is fine" here
+  // PULP packed SIMD: v2i16 and v4i8 (and v2f16 / v2bf16 with Xpulpfvec)
+  // live in GPRs and are loaded/stored as a plain 32-bit lw/sw (LOAD/STORE
+  // are promoted to i32 above), so they have exactly the alignment rules of
+  // an i32 scalar access, not the RVV element-alignment rule below. Answering "element aligned is fine" here
   // made the DAG combiner merge two adjacent i16 (or four i8) copies into one
   // v2i16 (v4i8) access that legalization split back up, forever.
-  if (Subtarget.hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8)) {
+  if (Subtarget.hasPULPExtV2() &&
+      (VT == MVT::v2i16 || VT == MVT::v4i8 ||
+       (VT == MVT::v2f16 && Subtarget.hasPULPV2F16()) ||
+       (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16()))) {
     if (Fast)
       *Fast = Subtarget.enableUnalignedScalarMem();
     return Subtarget.enableUnalignedScalarMem();

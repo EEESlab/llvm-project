@@ -58,9 +58,22 @@ void RISCVDAGToDAGISel::PreprocessISelDAG() {
       // Convert integer SPLAT_VECTOR to VMV_V_X_VL and floating-point
       // SPLAT_VECTOR to VFMV_V_F_VL to reduce isel burden.
       MVT VT = N->getSimpleValueType(0);
+      SDLoc DL(N);
+      // GAP9 Xpulpfvec v2f16 / v2bf16 live in a GPR: their splat_vector is
+      // selected as is (RISCVInstrInfoXpulpfloat.td, the .r forms and
+      // pv.pack.h). A constant splat is the 32-bit immediate of the two lanes.
+      if ((VT == MVT::v2f16 && Subtarget->hasPULPV2F16()) ||
+          (VT == MVT::v2bf16 && Subtarget->hasPULPV2BF16())) {
+        if (auto *C = dyn_cast<ConstantFPSDNode>(N->getOperand(0))) {
+          uint64_t Bits = C->getValueAPF().bitcastToAPInt().getZExtValue();
+          Result = CurDAG->getBitcast(
+              VT, CurDAG->getConstant(Bits | (Bits << 16), DL,
+                                      Subtarget->getXLenVT()));
+        }
+        break;
+      }
       unsigned Opc =
           VT.isInteger() ? RISCVISD::VMV_V_X_VL : RISCVISD::VFMV_V_F_VL;
-      SDLoc DL(N);
       SDValue VL = CurDAG->getRegister(RISCV::X0, Subtarget->getXLenVT());
       SDValue Src = N->getOperand(0);
       if (VT.isInteger())

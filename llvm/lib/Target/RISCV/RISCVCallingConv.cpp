@@ -765,8 +765,10 @@ static bool CC_RISCV_FastCC(unsigned ValNo, MVT ValVT, MVT LocVT,
 
   ArrayRef<MCPhysReg> ArgGPRs = getFastCCArgGPRs(ABI);
 
-  // CORE-V Xcvhv / XCVbfv: a v2f16 or v2bf16 is one GPR.
-  if (Subtarget.isXCVPackedFPType(LocVT)) {
+  // CORE-V Xcvhv / XCVbfv, GAP9 Xpulpfvec: a v2f16 or v2bf16 is one GPR.
+  if (Subtarget.isXCVPackedFPType(LocVT) ||
+      (LocVT == MVT::v2f16 && Subtarget.hasPULPV2F16()) ||
+      (LocVT == MVT::v2bf16 && Subtarget.hasPULPV2BF16())) {
     if (MCRegister Reg = State.AllocateReg(ArgGPRs)) {
       State.addLoc(CCValAssign::getReg(ValNo, ValVT, Reg, LocVT, LocInfo));
       return false;
