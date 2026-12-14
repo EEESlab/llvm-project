@@ -308,6 +308,16 @@ public:
   bool hasVInstructionsI64() const { return HasStdExtZve64x; }
   bool hasVInstructionsF16Minimal() const { return HasStdExtZvfhmin; }
   bool hasVInstructionsF16() const { return HasStdExtZvfh; }
+  // GAP9 Xpulpfvec packed binary16 (v2f16 in a GPR, RV32 only): the .h
+  // instructions need Zhinx for their binary16 lanes.
+  bool hasPULPV2F16() const {
+    return HasVendorXpulpfvec && HasStdExtZhinx && !is64Bit();
+  }
+  // Packed bfloat16 (v2bf16, GCC's v2ah, in a GPR, RV32 only): the .ah
+  // instructions need Xpulpf16alt for their bfloat16 lanes.
+  bool hasPULPV2BF16() const {
+    return HasVendorXpulpfvec && HasVendorXpulpf16alt && !is64Bit();
+  }
   bool hasVInstructionsBF16Minimal() const {
     return HasStdExtZvfbfmin || HasStdExtZvfbfa;
   }
