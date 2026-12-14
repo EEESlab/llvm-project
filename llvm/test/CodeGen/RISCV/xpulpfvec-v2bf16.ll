@@ -431,11 +431,11 @@ define <2 x bfloat> @fastcc_caller(<2 x bfloat> %a) {
 define <2 x bfloat> @fdiv(<2 x bfloat> %a, <2 x bfloat> %b) {
 ; CHECK-LABEL: fdiv:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    fdiv.ah a2, a0, a1
-; CHECK-NEXT:    pv.extract.h a1, a1, 1
-; CHECK-NEXT:    pv.extract.h a0, a0, 1
+; CHECK-NEXT:    pv.extract.h a2, a1, 1
+; CHECK-NEXT:    pv.extract.h a3, a0, 1
 ; CHECK-NEXT:    fdiv.ah a0, a0, a1
-; CHECK-NEXT:    pv.pack.h a0, a0, a2
+; CHECK-NEXT:    fdiv.ah a1, a3, a2
+; CHECK-NEXT:    pv.pack.h a0, a1, a0
 ; CHECK-NEXT:    ret
   %r = fdiv <2 x bfloat> %a, %b
   ret <2 x bfloat> %r
@@ -444,10 +444,10 @@ define <2 x bfloat> @fdiv(<2 x bfloat> %a, <2 x bfloat> %b) {
 define <2 x bfloat> @sqrt(<2 x bfloat> %a) {
 ; CHECK-LABEL: sqrt:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    fsqrt.ah a1, a0
-; CHECK-NEXT:    pv.extract.h a0, a0, 1
+; CHECK-NEXT:    pv.extract.h a1, a0, 1
 ; CHECK-NEXT:    fsqrt.ah a0, a0
-; CHECK-NEXT:    pv.pack.h a0, a0, a1
+; CHECK-NEXT:    fsqrt.ah a1, a1
+; CHECK-NEXT:    pv.pack.h a0, a1, a0
 ; CHECK-NEXT:    ret
   %r = call <2 x bfloat> @llvm.sqrt.v2bf16(<2 x bfloat> %a)
   ret <2 x bfloat> %r
@@ -456,13 +456,13 @@ define <2 x bfloat> @sqrt(<2 x bfloat> %a) {
 define <2 x i1> @fcmp_olt(<2 x bfloat> %a, <2 x bfloat> %b) {
 ; CHECK-LABEL: fcmp_olt:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    flt.ah a2, a0, a1
-; CHECK-NEXT:    pv.extract.h a1, a1, 1
-; CHECK-NEXT:    pv.extract.h a0, a0, 1
-; CHECK-NEXT:    neg a2, a2
+; CHECK-NEXT:    pv.extract.h a2, a1, 1
+; CHECK-NEXT:    pv.extract.h a3, a0, 1
 ; CHECK-NEXT:    flt.ah a0, a0, a1
+; CHECK-NEXT:    flt.ah a1, a3, a2
 ; CHECK-NEXT:    neg a0, a0
-; CHECK-NEXT:    pv.pack.h a0, a0, a2
+; CHECK-NEXT:    neg a1, a1
+; CHECK-NEXT:    pv.pack.h a0, a1, a0
 ; CHECK-NEXT:    ret
   %r = fcmp olt <2 x bfloat> %a, %b
   ret <2 x i1> %r
@@ -471,10 +471,9 @@ define <2 x i1> @fcmp_olt(<2 x bfloat> %a, <2 x bfloat> %b) {
 define <2 x float> @fpext(<2 x bfloat> %a) {
 ; CHECK-LABEL: fpext:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    fcvt.s.ah a2, a0
-; CHECK-NEXT:    pv.extract.h a0, a0, 1
-; CHECK-NEXT:    fcvt.s.ah a1, a0
-; CHECK-NEXT:    mv a0, a2
+; CHECK-NEXT:    pv.extract.h a1, a0, 1
+; CHECK-NEXT:    fcvt.s.ah a0, a0
+; CHECK-NEXT:    fcvt.s.ah a1, a1
 ; CHECK-NEXT:    ret
   %r = fpext <2 x bfloat> %a to <2 x float>
   ret <2 x float> %r
@@ -507,10 +506,10 @@ define <2 x bfloat> @sitofp(<2 x i16> %a) {
 define <2 x i16> @fptosi(<2 x bfloat> %a) {
 ; CHECK-LABEL: fptosi:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    fcvt.w.ah a1, a0
-; CHECK-NEXT:    pv.extract.h a0, a0, 1
+; CHECK-NEXT:    pv.extract.h a1, a0, 1
 ; CHECK-NEXT:    fcvt.w.ah a0, a0
-; CHECK-NEXT:    pv.pack.h a0, a0, a1
+; CHECK-NEXT:    fcvt.w.ah a1, a1
+; CHECK-NEXT:    pv.pack.h a0, a1, a0
 ; CHECK-NEXT:    ret
   %r = fptosi <2 x bfloat> %a to <2 x i16>
   ret <2 x i16> %r
