@@ -15,6 +15,10 @@
 #     NOTICE            where they come from and their licenses
 #   lib/clang/<ver>/lib/riscv32-unknown-unknown-elf/libclang_rt.builtins.a
 #                       the compiler runtime (compiler-rt builtins)
+#   lib/clang/<ver>/lib/riscv32-unknown-unknown-elf/cv32e40p/libclang_rt.builtins.a
+#                       the same, for the CV32E40P cores of el1 (CORE-V
+#                       extensions): the el SDK links it by path, clang never
+#                       picks it by itself
 #
 # They replace the libraries of the GAP9 GCC toolchain that older releases
 # bundled (newlib built by GCC, libgcc, libstdc++):
@@ -29,7 +33,9 @@
 #   threads, locales, wide characters or filesystem (none is available
 #   on GAP9).
 # All for one multilib, -march=rv32imc_xgap9 -mabi=ilp32: GAP9 (FC and
-# cluster) and el1 (Ri5ky) use it.
+# cluster) and el1 (Ri5ky) use it. el1 with CV32E40P cores only needs the
+# builtins (PulpOS has its own libc), built a second time for its ISA: the
+# CV32E40P cannot run the xgap9 (PULP v2) encodings of the first ones.
 #
 # Environment: NEWLIB_SRC=<riscv-newlib checkout> (default: fetched from
 # NEWLIB_REPO at NEWLIB_COMMIT), JOBS (default: all cores).
@@ -64,18 +70,26 @@ mkdir -p "$SR/lib" "$RT"
 # compiler-rt builtins =========================================================
 # The atomics (atomic.c) need a lock library: GAP9 has no A extension and the
 # SDKs do not use C11 atomics.
-cmake -G Ninja -S "$SRC/compiler-rt/lib/builtins" -B "$WORK/builtins" \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-  -DCMAKE_C_COMPILER="$BIN/clang" -DCMAKE_ASM_COMPILER="$BIN/clang" \
-  -DCMAKE_AR="$BIN/llvm-ar" -DCMAKE_RANLIB="$BIN/llvm-ranlib" -DCMAKE_NM="$BIN/llvm-nm" \
-  -DCMAKE_C_COMPILER_TARGET=$TRIPLE -DCMAKE_ASM_COMPILER_TARGET=$TRIPLE \
-  -DCMAKE_C_FLAGS="$TARGET -ffunction-sections -fdata-sections" -DCMAKE_ASM_FLAGS="$TARGET" \
-  -DCOMPILER_RT_BAREMETAL_BUILD=ON -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON \
-  -DCOMPILER_RT_BUILTINS_ENABLE_PIC=OFF -DCOMPILER_RT_EXCLUDE_ATOMIC_BUILTIN=ON \
-  -DLLVM_CMAKE_DIR="$SRC/llvm/cmake/modules" > "$WORK/builtins.log"
-ninja -C "$WORK/builtins" -j "$JOBS" >> "$WORK/builtins.log" || { tail -30 "$WORK/builtins.log"; exit 1; }
-cp "$WORK/builtins/lib/generic/libclang_rt.builtins-riscv32.a" "$RT/libclang_rt.builtins.a"
+# build_builtins <name> <flags> <dest>
+build_builtins() {
+  cmake -G Ninja -S "$SRC/compiler-rt/lib/builtins" -B "$WORK/$1" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+    -DCMAKE_C_COMPILER="$BIN/clang" -DCMAKE_ASM_COMPILER="$BIN/clang" \
+    -DCMAKE_AR="$BIN/llvm-ar" -DCMAKE_RANLIB="$BIN/llvm-ranlib" -DCMAKE_NM="$BIN/llvm-nm" \
+    -DCMAKE_C_COMPILER_TARGET=$TRIPLE -DCMAKE_ASM_COMPILER_TARGET=$TRIPLE \
+    -DCMAKE_C_FLAGS="$2 -ffunction-sections -fdata-sections" -DCMAKE_ASM_FLAGS="$2" \
+    -DCOMPILER_RT_BAREMETAL_BUILD=ON -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON \
+    -DCOMPILER_RT_BUILTINS_ENABLE_PIC=OFF -DCOMPILER_RT_EXCLUDE_ATOMIC_BUILTIN=ON \
+    -DLLVM_CMAKE_DIR="$SRC/llvm/cmake/modules" > "$WORK/$1.log"
+  ninja -C "$WORK/$1" -j "$JOBS" >> "$WORK/$1.log" || { tail -30 "$WORK/$1.log"; exit 1; }
+  mkdir -p "$(dirname "$3")"
+  cp "$WORK/$1/lib/generic/libclang_rt.builtins-riscv32.a" "$3"
+}
+build_builtins builtins "$TARGET" "$RT/libclang_rt.builtins.a"
+# CV32E40P: the ISA of the el SDK's el1 applications (rtos/pulpos/el/build.py)
+CV32E40P_TARGET="--target=$TRIPLE -march=rv32imc_zicsr_zifencei_zfinx_xcvhwlp_xcvmem_xcvmac_xcvalu_xcvsimd_xcvbi_xcvelw_xcvbitmanip -mabi=ilp32 -mcpu=cv32e40p -ffreestanding -fno-builtin"
+build_builtins builtins-cv32e40p "$CV32E40P_TARGET" "$RT/cv32e40p/libclang_rt.builtins.a"
 # Where clang -rtlib=compiler-rt (the bare-metal default) takes it
 [ "$("$BIN/clang" $TARGET -rtlib=compiler-rt -print-libgcc-file-name)" = "$BLD/lib/clang/$CLANG_MAJOR/lib/riscv32-unknown-unknown-elf/libclang_rt.builtins.a" ] \
   || { echo "runtimes.sh: clang does not look for the builtins in lib/clang/$CLANG_MAJOR/lib/riscv32-unknown-unknown-elf" >&2; exit 1; }
@@ -220,7 +234,8 @@ EL LLVM sysroot (multilib rv32imc_xgap9/ilp32), built with EL LLVM
       LLVM libc++ and libc++abi: Apache License v2.0 with LLVM Exceptions,
       see https://llvm.org/LICENSE.txt
   ../../clang/$CLANG_MAJOR/lib/riscv32-unknown-unknown-elf/libclang_rt.builtins.a
-      LLVM compiler-rt builtins: Apache License v2.0 with LLVM Exceptions
+  ../../clang/$CLANG_MAJOR/lib/riscv32-unknown-unknown-elf/cv32e40p/libclang_rt.builtins.a
+      LLVM compiler-rt builtins (GAP9 and el1 Ri5ky; el1 CV32E40P): Apache License v2.0 with LLVM Exceptions
 EOF
 
 if [ -n "$TARBALL" ]; then
