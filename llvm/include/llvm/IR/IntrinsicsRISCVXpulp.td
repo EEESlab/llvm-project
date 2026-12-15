@@ -252,11 +252,21 @@ let TargetPrefix = "riscv" in {
   defm read_base_off : PulpReadMemIntrinsic;
   defm read_base_off_v : PulpReadMemIntrinsic;
 
-  multiclass PulpWriteMemIntrinsic
-      : PulpIntrinsic<[],
-                      [llvm_i32_ty, llvm_ptr_ty, llvm_i32_ty],
-                      [IntrWriteMem, WriteOnly<ArgIndex<1>>,
-                      NoCapture<ArgIndex<1>>]>;
+  // No ClangBuiltin: clang emits __builtin_pulp_OffsetedWrite{,Half,Byte},
+  // write_base_off{,_v} and OffsetedWritePtr as volatile stores (see
+  // EmitRISCVBuiltinExpr). They are PMSIS GAP_WRITE/GAP_WRITE_VOL/
+  // GAP_WRITE_PTR, the accessors of memory-mapped peripheral registers: the
+  // cluster DMA command FIFO takes the same word twice for a 2D copy with
+  // stride == length. These intrinsics only write memory, so EarlyCSE merges
+  // two identical calls with nothing in between (upstream #145474, LLVM 21)
+  // and the FIFO loses a word. They cannot be IntrHasSideEffects either: the
+  // P_S*_rr stores they select have hasSideEffects = 0.
+  multiclass PulpWriteMemIntrinsic {
+    def int_riscv_pulp_ #NAME
+        : Intrinsic<[], [llvm_i32_ty, llvm_ptr_ty, llvm_i32_ty],
+                    [IntrWriteMem, WriteOnly<ArgIndex<1>>,
+                     NoCapture<ArgIndex<1>>]>;
+  }
 
   defm OffsetedWrite : PulpWriteMemIntrinsic;
   defm OffsetedWriteHalf : PulpWriteMemIntrinsic;
@@ -324,9 +334,9 @@ let TargetPrefix = "riscv" in {
   // write any memory and is not willreturn, so IR passes never delete it as a
   // dead store, and the selected store has no memory operand, so machine
   // passes keep it and keep it ordered with every other memory access.
+  // Not mapped to the builtin either (volatile store, as above).
   def int_riscv_pulp_OffsetedWritePtr
-    : ClangBuiltin<"__builtin_pulp_OffsetedWritePtr">,
-      Intrinsic<[],
+    : Intrinsic<[],
                 [llvm_ptr_ty, llvm_ptr_ty, llvm_i32_ty],
                 [IntrWriteMem, WriteOnly<ArgIndex<1>>, NoCapture<ArgIndex<1>>]>;
 
