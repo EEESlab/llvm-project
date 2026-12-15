@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install GAP9 LLVM: clang, ld.lld, the llvm-* binutils and the bundled runtime
+# Install EL LLVM: clang, ld.lld, the llvm-* binutils and the bundled runtime
 # libraries (newlib libc/libm, compiler-rt builtins, libc++) for GAP9 and el1.
 #
 # This script is a release asset on its own: download it and run it, it
@@ -12,29 +12,29 @@
 #   --latest             the newest release (with --pre: pre-releases too)
 #   --version <ver>      a version: 0.2 (the newest 0.2 build) or 0.2-<commit12>
 #   --commit <sha>       the release built from that commit (7 to 40 hex digits)
-#   --tag <tag>          a release tag, e.g. gap9-llvm-0.2-0123456789ab
+#   --tag <tag>          a release tag, e.g. el-llvm-0.2-0123456789ab
 #   --from-file <tar.gz> a tarball you already have (offline); checked against
 #                        <tar.gz>.sha256 if present, or --sha256
 # Other options:
 #   --pre                let --latest / --version pick pre-releases
 #   --sha256 <hex>       expected sha256 of the tarball
-#   --prefix <dir>       install root (default ~/.gap9-llvm)
+#   --prefix <dir>       install root (default ~/.el-llvm)
 #   --repo <owner/name>  GitHub repository (default the one this script is from)
 #   --no-modify-rc       do not add the env.sh line to ~/.bashrc / ~/.zshrc
 #   --force              reinstall a version that is already installed
 #   --quiet, -q          print one line (the result, or the error)
-#   --yes, -y            ask nothing (no "run gap9-llvm doctor now?")
+#   --yes, -y            ask nothing (no "run el-llvm doctor now?")
 #
 # Layout: <prefix>/<version>/ (the package), <prefix>/current -> <version>,
 # <prefix>/env.sh, which sets
 #   GAP_RISCV_LLVM_TOOLCHAIN=<prefix>/current   (the GAP9 SDK reads it with
 #                                                -DCONFIG_TOOLCHAIN_LLVM=y; the
 #                                                el SDK with toolchain=llvm)
-#   PATH=$PATH:<prefix>/current/bin            (clang, ld.lld, llvm-*, gap9-llvm)
+#   PATH=$PATH:<prefix>/current/bin            (clang, ld.lld, llvm-*, el-llvm)
 # and, unless --no-modify-rc, one line in ~/.bashrc (and ~/.zshrc if it
 # exists) that sources env.sh.  Nothing else outside <prefix> is touched;
-# update with  gap9-llvm update, uninstall with  gap9-llvm uninstall.
-# Downloads: curl from the GitHub API (GAP9_LLVM_API, default https://api.github.com;
+# update with  el-llvm update, uninstall with  el-llvm uninstall.
+# Downloads: curl from the GitHub API (EL_LLVM_API, default https://api.github.com;
 # the repository is public; $GITHUB_TOKEN or $GH_TOKEN is used
 # when set, e.g. for API rate limits or a private fork), else the GitHub CLI.
 # Exit status: 0 installed (or already installed), 1 failed, 2 bad option.
@@ -43,16 +43,16 @@
 set -euo pipefail
 
 REPO_DEFAULT=EEESlab/llvm-project
-REPO=${GAP9_LLVM_REPO:-$REPO_DEFAULT}
+REPO=${EL_LLVM_REPO:-$REPO_DEFAULT}
 PKG_VERSION=        # the release's package version; set by package.sh in the released copy
 CLANG_VER=23
-TAG_PREFIX=gap9-llvm-
-RC_MARK='# GAP9 LLVM (install-gap9-llvm.sh)'
+TAG_PREFIX=el-llvm-
+RC_MARK='# EL LLVM (install-el-llvm.sh)'
 MIN_SDK=5.22.8      # first GAP9 SDK release with CONFIG_TOOLCHAIN_LLVM
 
 usage() {
   cat <<'EOF'
-Install GAP9 LLVM: clang, ld.lld, llvm-* and a bundled libc/libm for GAP9 and el1.
+Install EL LLVM: clang, ld.lld, llvm-* and a bundled libc/libm for GAP9 and el1.
 
   bash install.sh [options]
 
@@ -60,18 +60,18 @@ Which release (default: the one this script comes with, else the latest):
   --latest             the newest release
   --version <ver>      0.2 (the newest 0.2 build) or 0.2-<commit12>
   --commit <sha>       the release built from that commit
-  --tag <tag>          a release tag (gap9-llvm-<version>)
+  --tag <tag>          a release tag (el-llvm-<version>)
   --from-file <tar.gz> install a tarball you already have (offline); checked
                        against <tar.gz>.sha256 if present, or --sha256
 Other options:
   --pre                let --latest / --version pick pre-releases
   --sha256 <hex>       expected sha256 of the tarball
-  --prefix <dir>       install root (default ~/.gap9-llvm)
+  --prefix <dir>       install root (default ~/.el-llvm)
   --repo <owner/name>  GitHub repository to download from
   --no-modify-rc       do not add "source <prefix>/env.sh" to ~/.bashrc/~/.zshrc
   --force              reinstall a version that is already installed
   --quiet, -q          print one line (the result, or the error)
-  --yes, -y            ask nothing (no "run gap9-llvm doctor now?")
+  --yes, -y            ask nothing (no "run el-llvm doctor now?")
   -h, --help           this help
 
 Installs into <prefix>/<version>, points <prefix>/current at it, writes
@@ -83,10 +83,10 @@ Exit status: 0 installed (or already installed), 1 failed, 2 bad option.
 EOF
 }
 
-# --- ui.sh begin (identical to share/gap9-llvm/ui.sh; package.sh checks) ---
-# GAP9 LLVM terminal helpers: colours, symbols, check lines, spinner, box.
+# --- ui.sh begin (identical to share/el-llvm/ui.sh; package.sh checks) ---
+# EL LLVM terminal helpers: colours, symbols, check lines, spinner, box.
 # shellcheck shell=bash
-# Sourced by bin/gap9-llvm (installed as share/gap9-llvm/ui.sh).  The
+# Sourced by bin/el-llvm (installed as share/el-llvm/ui.sh).  The
 # installer, which is downloaded on its own, carries an identical copy between
 # its "ui.sh begin" and "ui.sh end" lines; package.sh checks that the
 # two match.  Plain bash, no dependencies; every name starts with ui_ / UI_.
@@ -288,18 +288,18 @@ step_warn() { [ "$QUIET" = 1 ] || ui_done warn "$STEP_TEXT" "$1" "${2:-}"; }
 # fail DETAIL FIX: red ✗ on the current step, a "→ fix" line, exit 1.
 fail() {
   if [ "$QUIET" = 1 ]; then
-    printf 'gap9-llvm install: error: %s (fix: %s)\n' "$1" "$2" >&2
+    printf 'el-llvm install: error: %s (fix: %s)\n' "$1" "$2" >&2
   else
     ui_done bad "$STEP_TEXT" "$1" "$2" >&2
   fi
   exit 1
 }
-usage_error() { printf 'gap9-llvm install: %s (see --help)\n' "$1" >&2; exit 2; }
+usage_error() { printf 'el-llvm install: %s (see --help)\n' "$1" >&2; exit 2; }
 
 # rm -rf for paths this script created: only absolute, never / or $HOME.
 rm_abs() {
-  case $1 in /?*) ;; *) echo "gap9-llvm install: refusing to remove '$1'" >&2; exit 1;; esac
-  [ "$1" != "$HOME" ] || { echo "gap9-llvm install: refusing to remove $HOME" >&2; exit 1; }
+  case $1 in /?*) ;; *) echo "el-llvm install: refusing to remove '$1'" >&2; exit 1;; esac
+  [ "$1" != "$HOME" ] || { echo "el-llvm install: refusing to remove $HOME" >&2; exit 1; }
   rm -rf -- "$1"
 }
 
@@ -310,8 +310,8 @@ shpath() {
 
 banner() {
   local what=${WANT_DESC:-latest}
-  if [ "$UI_TTY" = 1 ]; then printf '\n  %sGAP9 LLVM%s %s %s %s from %s\n\n' "$UI_B$UI_ACC" "$UI_0" "$UI_SEP" "$what" "$UI_SEP" "github.com/$REPO"
-  else printf 'GAP9 LLVM %s from github.com/%s\n' "$what" "$REPO"; fi
+  if [ "$UI_TTY" = 1 ]; then printf '\n  %sEL LLVM%s %s %s %s from %s\n\n' "$UI_B$UI_ACC" "$UI_0" "$UI_SEP" "$what" "$UI_SEP" "github.com/$REPO"
+  else printf 'EL LLVM %s from github.com/%s\n' "$what" "$REPO"; fi
 }
 
 # GAP9 SDK: $GAP_SDK_HOME, then common locations -> SDK SDK_FROM SDK_VER SDK_CFG.
@@ -344,7 +344,7 @@ api_get() {
   [ -n "$TOKEN" ] && auth=(-H "Authorization: Bearer $TOKEN")
   if command -v curl >/dev/null 2>&1 && \
      curl -fsSL ${auth[@]+"${auth[@]}"} -H 'Accept: application/vnd.github+json' \
-          "${GAP9_LLVM_API:-https://api.github.com}/repos/$REPO/$1" < /dev/null; then
+          "${EL_LLVM_API:-https://api.github.com}/repos/$REPO/$1" < /dev/null; then
     return 0
   fi
   command -v gh >/dev/null 2>&1 && gh api "repos/$REPO/$1" < /dev/null 2>/dev/null
@@ -441,7 +441,7 @@ rc_files() {
 }
 
 main() {
-  local FROM_FILE='' SHA='' FORCE=0 YES=0 MODIFY_RC=1 PREFIX=${GAP9_LLVM_PREFIX:-$HOME/.gap9-llvm}
+  local FROM_FILE='' SHA='' FORCE=0 YES=0 MODIFY_RC=1 PREFIX=${EL_LLVM_PREFIX:-$HOME/.el-llvm}
   WANT_KIND='' WANT='' PRE=0 WANT_DESC=''
   local nsel=0
   while [ $# -gt 0 ]; do
@@ -520,7 +520,7 @@ main() {
   local TARBALL ASSET=''
   step "Downloading"
   if [ -n "$FROM_FILE" ]; then
-    [ -f "$FROM_FILE" ] || fail "$FROM_FILE not found" "give the path of a gap9-llvm-*-linux-x86_64.tar.gz to --from-file"
+    [ -f "$FROM_FILE" ] || fail "$FROM_FILE not found" "give the path of a el-llvm-*-linux-x86_64.tar.gz to --from-file"
     TARBALL=$(cd "$(dirname "$FROM_FILE")" && pwd)/$(basename "$FROM_FILE")
     step_ok "local file $(ui_tilde "$TARBALL") ($(du -m "$TARBALL" | cut -f1) MB)"
   else
@@ -562,9 +562,9 @@ main() {
   nfiles=$(wc -l < "$TMP/files" | tr -d ' ')
   TOP=$(ls "$TMP/x")
   { [ "$(echo "$TOP" | wc -l)" = 1 ] && [ -f "$TMP/x/$TOP/VERSION" ]; } \
-    || fail "$(basename "$TARBALL") is not a GAP9 LLVM package" "use a gap9-llvm-*-linux-x86_64.tar.gz from https://github.com/$REPO/releases"
+    || fail "$(basename "$TARBALL") is not an EL LLVM package" "use a el-llvm-*-linux-x86_64.tar.gz from https://github.com/$REPO/releases"
   [ -f "$TMP/x/$TOP/lib/clang-runtimes/riscv32-unknown-elf/lib/libm.a" ] \
-    || fail "$(basename "$TARBALL") has no bundled C library" "use a release tarball made by gap9/ci/package.sh"
+    || fail "$(basename "$TARBALL") has no bundled C library" "use a release tarball made by el_gap/ci/package.sh"
   VERSION=$(sed -n 1p "$TMP/x/$TOP/VERSION")
   case $VERSION in ''|*/*|.*|*[[:space:]]*) fail "bad version '$VERSION' in the package" "use an official release tarball";; esac
   DEST=$PREFIX/$VERSION
@@ -589,7 +589,7 @@ main() {
   cat > "$TMP/probe.c" <<'EOF'
 #include <stdint.h>
 #include <math.h>
-float gap9_llvm_probe(const float *v, int n) {
+float el_llvm_probe(const float *v, int n) {
   float s = 0;
   for (int i = 0; i < n; i++) s += sqrtf(v[i]) * sinf(v[i]);
   return s + __builtin_pulp_CoreCount();
@@ -601,7 +601,7 @@ EOF
   rtlib=$("$DEST/bin/clang" "${gap9[@]}" -rtlib=compiler-rt -print-libgcc-file-name 2>/dev/null) || rtlib=
   [ -f "$rtlib" ] || rtlib=-lgcc
   { "$DEST/bin/clang" "${gap9[@]}" -c "$TMP/probe.c" -o "$obj" \
-    && "$DEST/bin/clang" "${gap9[@]}" -fuse-ld=lld -nostartfiles -nostdlib -Wl,--entry=gap9_llvm_probe \
+    && "$DEST/bin/clang" "${gap9[@]}" -fuse-ld=lld -nostartfiles -nostdlib -Wl,--entry=el_llvm_probe \
          "$obj" -lm -lc "$rtlib" -o "$elf"; } > "$TMP/probe.log" 2>&1 < /dev/null || true
   if [ ! -s "$elf" ] || ! "$DEST/bin/llvm-nm" "$elf" 2>/dev/null | grep -q ' sinf$'; then
     [ "$NEW" = 1 ] && rm_abs "$DEST"
@@ -615,7 +615,7 @@ EOF
   step "Setting up your shell"
   local ENV_SH=$PREFIX/env.sh rc rc_done=() rc_line
   cat > "$ENV_SH" <<EOF
-# GAP9 LLVM environment (written by the GAP9 LLVM installer). Source it from
+# EL LLVM environment (written by the EL LLVM installer). Source it from
 # bash or zsh. The GAP9 SDK uses GAP_RISCV_LLVM_TOOLCHAIN when an application
 # is configured with -DCONFIG_TOOLCHAIN_LLVM=y, the el SDK with toolchain=llvm.
 export GAP_RISCV_LLVM_TOOLCHAIN="$PREFIX/current"
@@ -644,7 +644,7 @@ EOF
     if grep -q 'TOOLCHAIN_LLVM' "$SDK/utils/kconfig/compiler/compiler.kconfig" 2>/dev/null; then
       sdk_ok=1 sdk_msg="GAP9 SDK ${SDK_VER:-} in $(ui_tilde "$SDK") supports CONFIG_TOOLCHAIN_LLVM"
     else
-      sdk_old=1 sdk_msg="GAP9 SDK ${SDK_VER:+$SDK_VER }in $(ui_tilde "$SDK") is too old: GAP9 LLVM needs $MIN_SDK or newer"
+      sdk_old=1 sdk_msg="GAP9 SDK ${SDK_VER:+$SDK_VER }in $(ui_tilde "$SDK") is too old: EL LLVM needs $MIN_SDK or newer"
     fi
   else
     sdk_msg="no GAP9 SDK found (GAP_SDK_HOME is ${GAP_SDK_HOME:-not set})"
@@ -655,8 +655,8 @@ EOF
   size=$(du -sm "$DEST" | cut -f1)
   total=$(ui_since "$T_START"); total=${total%s}
   if [ "$QUIET" = 1 ]; then
-    if [ "$NEW" = 1 ]; then printf '%s%s%s GAP9 LLVM %s installed in %s (%s MB, %s s)\n' "$UI_GRN" "$UI_OK" "$UI_0" "$VERSION" "$DEST" "$size" "$total"
-    else printf '%s%s%s GAP9 LLVM %s is already installed in %s (use --force to reinstall)\n' "$UI_GRN" "$UI_OK" "$UI_0" "$VERSION" "$DEST"; fi
+    if [ "$NEW" = 1 ]; then printf '%s%s%s EL LLVM %s installed in %s (%s MB, %s s)\n' "$UI_GRN" "$UI_OK" "$UI_0" "$VERSION" "$DEST" "$size" "$total"
+    else printf '%s%s%s EL LLVM %s is already installed in %s (use --force to reinstall)\n' "$UI_GRN" "$UI_OK" "$UI_0" "$VERSION" "$DEST"; fi
     [ $sdk_old = 0 ] || printf '%s%s%s %s; until then -DCONFIG_TOOLCHAIN_LLVM=y is ignored and builds use GCC\n' "$UI_YEL" "$UI_WARN" "$UI_0" "$sdk_msg" >&2
     return 0
   fi
@@ -667,21 +667,21 @@ EOF
   lines+=("GAP9 SDK app: cmake -B build -DCONFIG_TOOLCHAIN_LLVM=y" "              cmake --build build"
           "el SDK app:   make toolchain=llvm target=<target> all run" "")
   lines+=("$sdk_msg" "")
-  lines+=("Check        gap9-llvm doctor" "Update       gap9-llvm update"
-          "Uninstall    gap9-llvm uninstall")
+  lines+=("Check        el-llvm doctor" "Update       el-llvm update"
+          "Uninstall    el-llvm uninstall")
   echo
   ui_box "${lines[@]}"
   if [ $sdk_old = 1 ]; then
     echo
-    ui_done warn "Your GAP9 SDK is too old for GAP9 LLVM" \
+    ui_done warn "Your GAP9 SDK is too old for EL LLVM" \
       "SDK ${SDK_VER:-(version unknown)} in $(ui_tilde "$SDK") has no CONFIG_TOOLCHAIN_LLVM option. It ignores
 -DCONFIG_TOOLCHAIN_LLVM=y without an error and builds with GCC." \
-      "update the GAP9 SDK to $MIN_SDK or newer before building with GAP9 LLVM"
+      "update the GAP9 SDK to $MIN_SDK or newer before building with EL LLVM"
   fi
 
   if [ "$YES" = 0 ] && [ "$UI_TTY" = 1 ] && [ $sdk_ok = 1 ] && [ -n "$SDK_CFG" ] && ui_have_tty; then
     echo
-    if ui_ask "Run gap9-llvm doctor now? It builds helloworld with GAP9 LLVM (~30 s) [Y/n]" y; then
+    if ui_ask "Run el-llvm doctor now? It builds helloworld with EL LLVM (~30 s) [Y/n]" y; then
       echo
       # The SDK config is sourced in a subshell, as the user would; its own
       # output is hidden.  stdin is /dev/null: under curl | bash it is this script.
@@ -690,7 +690,7 @@ EOF
         # shellcheck disable=SC1090
         . "$SDK_CFG" > /dev/null 2>&1
         . "$ENV_SH"
-        "$DEST/bin/gap9-llvm" doctor
+        "$DEST/bin/el-llvm" doctor
       ) < /dev/null || true
     fi
   fi

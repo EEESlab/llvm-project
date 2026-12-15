@@ -1,15 +1,23 @@
-# GAP9 LLVM: build, test, package and release, on request only.
+# EL LLVM: build, test, package and release.
 #
-# Runs only from the Actions tab ("Run workflow") or `gh workflow run`, never
-# on pull requests or pushes. It builds clang + lld for RISC-V, runs the GAP9
-# lit tests (gap9/ci/lit-paths.txt; known failures in known-failures.txt),
-# builds the runtime libraries with that clang (gap9/ci/runtimes.sh: newlib,
+# When it runs (the release branch is el-release, protected: it changes only
+# through a merged pull request or a push by a bypass actor, see
+# el_gap/ci/RELEASING.md):
+#   - a pull request into el-release: build, test and package (artifacts of
+#     the run), no release;
+#   - a push to el-release (a merged pull request, a bypass push, or the
+#     creation of the branch): build, test, package and publish the release;
+#   - by hand, from the Actions tab ("Run workflow") or `gh workflow run`,
+#     with the inputs below.
+# It builds clang + lld for RISC-V, runs the GAP9
+# lit tests (el_gap/ci/lit-paths.txt; known failures in known-failures.txt),
+# builds the runtime libraries with that clang (el_gap/ci/runtimes.sh: newlib,
 # compiler-rt builtins, libc++; no GCC), packages the toolchain and, if the
 # tests passed and "release" is set,
-# publishes the GitHub release gap9-llvm-<version>-<commit12> with two assets
-# and a description (gap9/ci/release-notes.sh: the commands to install, update
+# publishes the GitHub release el-llvm-<version>-<commit12> with two assets
+# and a description (el_gap/ci/release-notes.sh: the commands to install, update
 # and use it, and the commits since the previous release):
-#   gap9-llvm-<version>-<commit12>-linux-x86_64.tar.gz (+ .sha256)  the toolchain
+#   el-llvm-<version>-<commit12>-linux-x86_64.tar.gz (+ .sha256)  the toolchain
 #   install.sh  the installer: it downloads the release and installs it
 #               (curl -fsSL .../releases/latest/download/install.sh | bash)
 # The same two files are attached to the run as artifacts (14 days).
@@ -17,10 +25,14 @@
 # The build runs in an Ubuntu 22.04 container so the binaries need only
 # glibc 2.35. A cold build can take longer than the 6 h limit of a hosted
 # runner: the build then stops at 300 min, the ccache is saved, and
-# "Re-run failed jobs" continues from it. Scripts: gap9/ci/ (README.md there).
-name: GAP9 LLVM release
+# "Re-run failed jobs" continues from it. Scripts: el_gap/ci/ (README.md there).
+name: EL LLVM release
 
 on:
+  push:
+    branches: [el-release]
+  pull_request:
+    branches: [el-release]
   workflow_dispatch:
     inputs:
       ref:
@@ -28,7 +40,7 @@ on:
         required: false
         default: ''
       version:
-        description: Release number (empty = gap9/ci/VERSION); the package is <version>-<commit12>
+        description: Release number (empty = el_gap/ci/VERSION); the package is <version>-<commit12>
         required: false
         default: ''
       release:
@@ -36,20 +48,22 @@ on:
         type: boolean
         default: true
       prerelease:
-        description: Mark the release as a pre-release (gap9-llvm update skips it without --pre)
+        description: Mark the release as a pre-release (el-llvm update skips it without --pre)
         type: boolean
         default: false
       changes_since:
-        description: Ref the change list starts from (empty = the previous gap9-llvm release; e.g. xcv_extended for the first one)
+        description: Ref the change list starts from (empty = the previous el-llvm release; e.g. xcv_extended for the first one)
         required: false
         default: ''
 
 permissions:
   contents: read
 
+# One run per ref at a time. A new push to a pull request cancels its running
+# build; releases (pushes to el-release, manual runs) wait for each other.
 concurrency:
-  group: gap9-release-${{ inputs.ref || github.ref }}
-  cancel-in-progress: false
+  group: el-release-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -85,7 +99,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           sha=$(git rev-parse HEAD)
-          rel=${INPUT_VERSION:-$(cat gap9/ci/VERSION)}
+          rel=${INPUT_VERSION:-$(cat el_gap/ci/VERSION)}
           case $rel in ''|*[!0-9A-Za-z.]*) echo "bad version '$rel' (digits, letters and dots only)"; exit 1;; esac
           v="$rel-$(echo "$sha" | cut -c1-12)"
           {
@@ -96,14 +110,14 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "GAP9 LLVM $v from $sha"
+          echo "EL LLVM $v from $sha"
 
       - name: Restore ccache
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: gap9-ccache-${{ steps.version.outputs.sha }}
-          restore-keys: gap9-ccache-
+          key: el-ccache-${{ steps.version.outputs.sha }}
+          restore-keys: el-ccache-
 
       - name: Build
         # Stop the build before the job limit so the ccache below is still
@@ -111,7 +125,7 @@ jobs:
         run: |
           ccache -z
           SHA=${{ steps.version.outputs.sha }} VERSION=${{ steps.version.outputs.version }} \
-            gap9/ci/build.sh "$BUILD_DIR" 300m
+            el_gap/ci/build.sh "$BUILD_DIR" 300m
           ccache -s
 
       - name: Save ccache
@@ -119,22 +133,22 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .ccache
-          key: gap9-ccache-${{ steps.version.outputs.sha }}
+          key: el-ccache-${{ steps.version.outputs.sha }}
 
       - name: Test
-        run: gap9/ci/test.sh "$BUILD_DIR" "$DIST_DIR/test"
+        run: el_gap/ci/test.sh "$BUILD_DIR" "$DIST_DIR/test"
 
       - name: Build the runtimes
         # newlib libc/libm, compiler-rt builtins and libc++, built with the
         # clang above: no GCC (riscv-newlib is fetched at a pinned commit).
         run: |
-          gap9/ci/runtimes.sh "$BUILD_DIR" "$GITHUB_WORKSPACE/runtimes"
+          el_gap/ci/runtimes.sh "$BUILD_DIR" "$GITHUB_WORKSPACE/runtimes"
           echo "RUNTIMES=$GITHUB_WORKSPACE/runtimes" >> "$GITHUB_ENV"
 
       - name: Package
         run: |
           SHA=${{ steps.version.outputs.sha }} VERSION=${{ steps.version.outputs.version }} \
-            gap9/ci/package.sh "$BUILD_DIR" "$DIST_DIR"
+            el_gap/ci/package.sh "$BUILD_DIR" "$DIST_DIR"
 
       - name: Upload test results
         if: always()
@@ -148,10 +162,10 @@ jobs:
       - name: Upload toolchain
         uses: actions/upload-artifact@v4
         with:
-          name: gap9-llvm-${{ steps.version.outputs.version }}-linux-x86_64
+          name: el-llvm-${{ steps.version.outputs.version }}-linux-x86_64
           path: |
-            dist/gap9-llvm-*-linux-x86_64.tar.gz
-            dist/gap9-llvm-*-linux-x86_64.tar.gz.sha256
+            dist/el-llvm-*-linux-x86_64.tar.gz
+            dist/el-llvm-*-linux-x86_64.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -166,7 +180,9 @@ jobs:
   release:
     name: Release
     needs: build
-    if: inputs.release
+    # a push to el-release always releases, a manual run when "release" is on,
+    # a pull request never
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -174,7 +190,7 @@ jobs:
       - name: Download toolchain
         uses: actions/download-artifact@v4
         with:
-          name: gap9-llvm-${{ needs.build.outputs.version }}-linux-x86_64
+          name: el-llvm-${{ needs.build.outputs.version }}-linux-x86_64
           path: dist
 
       - name: Download installer
@@ -187,12 +203,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.build.outputs.sha }}
-          sparse-checkout: gap9/ci
+          sparse-checkout: el_gap/ci
           path: src
 
       - name: Release notes
         # What it is, the commands to install, update and use it, and the
-        # commits since the previous release (gap9/ci/release-notes.sh).
+        # commits since the previous release (el_gap/ci/release-notes.sh).
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -201,7 +217,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
           SINCE: ${{ inputs.changes_since }}
         run: |
-          src/gap9/ci/release-notes.sh "gap9-llvm-$VERSION" "$SHA" "$SINCE" > notes.md
+          src/el_gap/ci/release-notes.sh "el-llvm-$VERSION" "$SHA" "$SINCE" > notes.md
           cat notes.md
 
       - name: Publish release
@@ -211,7 +227,7 @@ jobs:
           SHA: ${{ needs.build.outputs.sha }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          tag="gap9-llvm-$VERSION"
+          tag="el-llvm-$VERSION"
           flags=()
           [ "$PRERELEASE" = true ] && flags+=(--prerelease)
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -219,5 +235,5 @@ jobs:
             gh release edit "$tag" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
-              --target "$SHA" --title "GAP9 LLVM $VERSION" --notes-file notes.md
+              --target "$SHA" --title "EL LLVM $VERSION" --notes-file notes.md
           fi

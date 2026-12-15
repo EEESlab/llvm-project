@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Configure and build GAP9 LLVM (clang, lld and the llvm-* binutils, RISC-V
+# Configure and build EL LLVM (clang, lld and the llvm-* binutils, RISC-V
 # only, Release) plus the tools the lit tests need.
 #
-#   gap9/ci/build.sh <build-dir> [<time-limit>]
+#   el_gap/ci/build.sh <build-dir> [<time-limit>]
 #
 # <time-limit> is passed to `timeout` (e.g. 300m). When the build hits it, the
 # script fails but leaves ccache filled, so the next run continues from there.
@@ -15,7 +15,7 @@ LIMIT=${2:-0}
 JOBS=${JOBS:-$(nproc)}
 LINK_JOBS=${LINK_JOBS:-1}
 SHA=${SHA:-$(git -C "$SRC" rev-parse HEAD)}
-VERSION=${VERSION:-$(cat "$SRC/gap9/ci/VERSION")-${SHA:0:12}}
+VERSION=${VERSION:-$(cat "$SRC/el_gap/ci/VERSION")-${SHA:0:12}}
 REPO_URL=${REPO_URL:-https://github.com/${GITHUB_REPOSITORY:-EEESlab/llvm-project}.git}
 
 LLD_ARGS=()
@@ -39,7 +39,7 @@ cmake -G Ninja -S "$SRC/llvm" -B "$BLD" \
   -DCLANG_INCLUDE_DOCS=OFF -DCLANG_ENABLE_ARCMT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
   -DCLANG_PLUGIN_SUPPORT=OFF \
   -DLLVM_FORCE_VC_REVISION="$SHA" -DLLVM_FORCE_VC_REPOSITORY="$REPO_URL" \
-  -DCLANG_VENDOR="GAP9 LLVM $VERSION"
+  -DCLANG_VENDOR="EL LLVM $VERSION"
 
 # clang, lld and the binutils the GAP9 SDK uses (CONFIG_TOOLCHAIN_LLVM), plus
 # the lit test tools.

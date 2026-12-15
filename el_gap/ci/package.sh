@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Package a GAP9 LLVM build for a release.
+# Package an EL LLVM build for a release.
 #
-#   gap9/ci/package.sh <build-dir> <out-dir>
+#   el_gap/ci/package.sh <build-dir> <out-dir>
 #
 # Writes to <out-dir>:
-#   gap9-llvm-<version>-linux-x86_64.tar.gz (+ .sha256)   the toolchain
+#   el-llvm-<version>-linux-x86_64.tar.gz (+ .sha256)   the toolchain
 #   install.sh                                            the installer, stamped
 #       with this version and repository: run on its own, it downloads this
 #       release (or another one: --latest, --version, --commit, --tag) and
@@ -14,18 +14,18 @@
 # runtimes.sh, built with this LLVM, no GCC) come from
 #   RUNTIMES=<dir or tarball made by runtimes.sh>, or else runtimes.sh is run
 #   on <build-dir>.
-# Environment: SHA, VERSION (default <gap9/ci/VERSION>-<12-char commit>),
+# Environment: SHA, VERSION (default <el_gap/ci/VERSION>-<12-char commit>),
 # REPO (default $GITHUB_REPOSITORY, else EEESlab/llvm-project).
 #
 # Toolchain layout:
 #   bin/        clang, clang++ (link), ld.lld, llvm-ar/-ranlib/-nm/-objdump/
-#               -objcopy/-readelf/-size/-strip/-addr2line, gap9-llvm
+#               -objcopy/-readelf/-size/-strip/-addr2line, el-llvm
 #   lib/clang/<ver>/include                    clang's own headers
 #   lib/clang/<ver>/lib/riscv32-unknown-unknown-elf/libclang_rt.builtins.a
 #               the compiler runtime (clang's bare-metal default)
 #   lib/clang-runtimes/riscv32-unknown-elf/    the sysroot (newlib, libc++):
 #               clang finds its headers and libraries with no -I/-L/--sysroot
-#   share/gap9-llvm/   install.sh, ui.sh
+#   share/el-llvm/   install.sh, ui.sh
 #   VERSION, README.md
 # Prints the tarball path on its last line.
 set -euo pipefail
@@ -36,13 +36,13 @@ OUTDIR=$2
 SHA=${SHA:-$(git -C "$SRC" rev-parse HEAD)}
 VERSION=${VERSION:-$(cat "$HERE/VERSION")-${SHA:0:12}}
 REPO=${REPO:-${GITHUB_REPOSITORY:-EEESlab/llvm-project}}
-NAME=gap9-llvm-$VERSION
+NAME=el-llvm-$VERSION
 PKG=$HERE/pkg
 
 case $VERSION in ''|*/*|.*|*[[:space:]]*) echo "package.sh: bad VERSION '$VERSION'" >&2; exit 1;; esac
 
 # The installer carries a copy of ui.sh (it is downloaded on its own): it must
-# be the one shipped in share/gap9-llvm/.
+# be the one shipped in share/el-llvm/.
 if ! diff <(sed -n '/^# --- ui.sh begin/,/^# --- ui.sh end/p' "$PKG/install.sh" | sed '1d;$d') "$PKG/ui.sh" >/dev/null; then
   echo "package.sh: the ui.sh copy in pkg/install.sh differs from pkg/ui.sh" >&2
   exit 1
@@ -52,7 +52,7 @@ mkdir -p "$OUTDIR"; OUTDIR=$(cd "$OUTDIR" && pwd)
 STAGE=$(mktemp -d)
 trap 'rm -rf -- "$STAGE"' EXIT
 P=$STAGE/$NAME
-mkdir -p "$P/bin" "$P/lib/clang" "$P/share/gap9-llvm"
+mkdir -p "$P/bin" "$P/lib/clang" "$P/share/el-llvm"
 
 # Compiler, linker and binutils.
 CLANG_MAJOR=$(sed -n 's/^#define CLANG_VERSION_MAJOR \([0-9]*\).*/\1/p' "$BLD/tools/clang/include/clang/Basic/Version.inc")
@@ -83,22 +83,22 @@ for f in "$SR/lib/libc.a" "$SR/lib/libm.a" "$SR/lib/libc++.a" "$SR/include/math.
   [ -f "$f" ] || { echo "package.sh: the runtimes ($RUNTIMES) have no ${f#"$P"/}" >&2; exit 1; }
 done
 
-install -m 644 "$PKG/ui.sh"     "$P/share/gap9-llvm/"
+install -m 644 "$PKG/ui.sh"     "$P/share/el-llvm/"
 install -m 644 "$PKG/README.md" "$P/README.md"
-sed -e "s#^REPO_DEFAULT=.*#REPO_DEFAULT=$REPO#" "$PKG/gap9-llvm" > "$P/bin/gap9-llvm"
-chmod 755 "$P/bin/gap9-llvm"
+sed -e "s#^REPO_DEFAULT=.*#REPO_DEFAULT=$REPO#" "$PKG/el-llvm" > "$P/bin/el-llvm"
+chmod 755 "$P/bin/el-llvm"
 
 CLANG_VERSION_LINE=$("$P/bin/clang" --version | head -1)
 CLANG_FULL=$(sed -n 's/.*clang version \([0-9][0-9.]*\).*/\1/p' <<<"$CLANG_VERSION_LINE")
 # The installer, stamped with this release: on its own it installs this
-# release; inside the package, gap9-llvm update uses the newest one's.
+# release; inside the package, el-llvm update uses the newest one's.
 sed -e "s#^PKG_VERSION=.*#PKG_VERSION=$VERSION     \# this release (stamped by package.sh)#" \
     -e "s#^REPO_DEFAULT=.*#REPO_DEFAULT=$REPO#" \
     -e "s#^CLANG_VER=.*#CLANG_VER=$CLANG_FULL#" "$PKG/install.sh" > "$STAGE/install.sh"
 grep -q "^PKG_VERSION=$VERSION " "$STAGE/install.sh" && grep -q "^REPO_DEFAULT=$REPO\$" "$STAGE/install.sh" \
   || { echo "package.sh: cannot stamp the installer" >&2; exit 1; }
 bash -n "$STAGE/install.sh"
-install -m 755 "$STAGE/install.sh" "$P/share/gap9-llvm/install.sh"
+install -m 755 "$STAGE/install.sh" "$P/share/el-llvm/install.sh"
 cat > "$P/VERSION" <<EOF
 $VERSION
 commit $SHA

@@ -2,7 +2,7 @@
 # Run the GAP9 lit test set and fail on any failure not listed in
 # known-failures.txt.
 #
-#   gap9/ci/test.sh <build-dir> <out-dir>
+#   el_gap/ci/test.sh <build-dir> <out-dir>
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/../.." && pwd)
