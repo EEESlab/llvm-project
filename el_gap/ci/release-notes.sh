@@ -114,7 +114,7 @@ gvrun --target el.el1.evk --parameter <app>/toolchain=llvm build run
 export NNTOOL_TOOLCHAIN=llvm                     # or the deploy setting toolchain='llvm'
 \`\`\`
 
-- el1 with CV32E40P cores (\`el.el1.evk:config.core=cv32e40p\`) is built with the CORE-V LLVM (\`COREV_LLVM_TOOLCHAIN\`), not with this toolchain.
+- el1 with CV32E40P cores (\`el.el1.evk:config.core=cv32e40p\`) is built with this toolchain only, with its CV32E40P compiler-rt builtins (\`lib/clang/<ver>/lib/riscv32-unknown-unknown-elf/cv32e40p/\`).
 - A build directory keeps the toolchain it was configured with: use a separate one (\`build-llvm\`) to compare with GCC.
 - \`__attribute__((tiny))\` is not supported (warning \`unknown attribute 'tiny'\`): the data stays in its section, reached with \`lui\` + access.
 - OpenMP (\`#pragma omp\`) is not supported with clang: the SDKs implement the GCC runtime (GOMP), clang emits \`__kmpc_*\` calls.
