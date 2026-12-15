@@ -8440,6 +8440,27 @@ static SDValue lowerXCVsimdVectorOp(SDValue Op, SelectionDAG &DAG,
                                      Intrinsic::riscv_cv_simd_shuffle_sci_h,
                                      {Word(UsesV2 ? V2 : V1), Imm(Sel)}));
     }
+    // Two halfword sources, the same half of each: cv.pack (low halves) or
+    // cv.pack.h (high halves), one non-destructive instruction where
+    // cv.shuffle2.h needs the selector in a register and ties rD (a copy
+    // when V1 stays live, as in complex multiplies). cv.pack{.h} rd, rs1,
+    // rs2 puts rs1's half in lane 1 and rs2's in lane 0. An undef lane
+    // takes the parity of the other one.
+    if (!IsB) {
+      int M0 = Mask[0], M1 = Mask[1];
+      if (M0 < 0)
+        M0 = M1 & 1;
+      if (M1 < 0)
+        M1 = 2 | (M0 & 1);
+      if ((M0 & 1) == (M1 & 1)) {
+        SDValue Lane0 = Word(M0 < 2 ? V1 : V2), Lane1 = Word(M1 < 2 ? V1 : V2);
+        return DAG.getBitcast(
+            VT, Intr(Intrinsic::riscv_cv_simd_packhi_h,
+                     (M0 & 1) ? Intrinsic::riscv_cv_simd_packhi_h
+                              : Intrinsic::riscv_cv_simd_packlo_h,
+                     {Lane1, Lane0}));
+      }
+    }
     // Two sources: cv.shuffle2, the selector lane I is the index in V1:V2
     // (the upper bit selects rs1 = V2, else rd = V1)
     uint32_t Sel = 0;
