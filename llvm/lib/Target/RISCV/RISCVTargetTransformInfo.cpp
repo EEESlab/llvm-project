@@ -68,6 +68,12 @@ cl::opt<bool> llvm::EnableXCVPackedFPVectorize(
              "<2 x bfloat>)"),
     cl::init(false), cl::Hidden);
 
+cl::opt<bool> llvm::EnablePULPVectorize(
+    "riscv-pulp-vectorize",
+    cl::desc("Let the loop and SLP vectorizers form 32-bit vectors held in a "
+             "GPR on PULP cores (v4i8, v2i16, GAP9 v2f16 / v2bf16)"),
+    cl::init(false), cl::Hidden);
+
 /// True if \p Ty is a fixed vector that type legalization turns into v2f16
 /// or v2bf16 pieces held in GPRs (CORE-V Xcvhv, XCVbfv).
 bool RISCVTTIImpl::isXCVPackedFPVectorTy(Type *Ty) const {
@@ -546,7 +552,7 @@ RISCVTTIImpl::getRegisterBitWidth(TargetTransformInfo::RegisterKind K) const {
     // Opt-in (see EnableXCVPackedFPVectorize), as it makes 32-bit vectors of every
     // element type candidates and only v2f16 / v2bf16 have packed
     // instructions.
-    if (ST->hasXCVPackedFPType() && EnableXCVPackedFPVectorize)
+    if (vectorizeInGPRs())
       return TypeSize::getFixed(32);
     return TypeSize::getFixed(
         ST->useRVVForFixedLengthVectors() ? LMUL * ST->getRealMinVLen() : 0);
@@ -1610,6 +1616,8 @@ static const CostTblEntry VectorIntrinsicCostTable[]{
 InstructionCost
 RISCVTTIImpl::getIntrinsicInstrCost(const IntrinsicCostAttributes &ICA,
                                     TTI::TargetCostKind CostKind) const {
+  if (isNonGPRVectorCost(ICA.getReturnType(), CostKind))
+    return InstructionCost::getInvalid();
   auto *RetTy = ICA.getReturnType();
   switch (ICA.getID()) {
   case Intrinsic::lrint:
@@ -2038,6 +2046,8 @@ InstructionCost RISCVTTIImpl::getCastInstrCost(unsigned Opcode, Type *Dst,
                                                TTI::CastContextHint CCH,
                                                TTI::TargetCostKind CostKind,
                                                const Instruction *I) const {
+  if (isNonGPRVectorCost(Dst, CostKind) || isNonGPRVectorCost(Src, CostKind))
+    return InstructionCost::getInvalid();
   bool IsVectorType = isa<VectorType>(Dst) && isa<VectorType>(Src);
   if (!IsVectorType)
     return BaseT::getCastInstrCost(Opcode, Dst, Src, CCH, CostKind, I);
@@ -2359,6 +2369,12 @@ InstructionCost
 RISCVTTIImpl::getArithmeticReductionCost(unsigned Opcode, VectorType *Ty,
                                          std::optional<FastMathFlags> FMF,
                                          TTI::TargetCostKind CostKind) const {
+  // Vectors held in a GPR (PULP, CORE-V): no vector of i1 (SLP's reduction
+  // of compares, e.g. of a loop's runtime alias checks), it would be the
+  // scalar compares packed into an integer bit by bit.
+  if (vectorizeInGPRs() && isa<FixedVectorType>(Ty) &&
+      Ty->getElementType()->isIntegerTy(1))
+    return InstructionCost::getInvalid();
   if (isa<FixedVectorType>(Ty) && !ST->useRVVForFixedLengthVectors())
     return BaseT::getArithmeticReductionCost(Opcode, Ty, FMF, CostKind);
 
@@ -2477,6 +2493,11 @@ RISCVTTIImpl::getArithmeticReductionCost(unsigned Opcode, VectorType *Ty,
 InstructionCost RISCVTTIImpl::getExtendedReductionCost(
     unsigned Opcode, bool IsUnsigned, Type *ResTy, VectorType *ValTy,
     std::optional<FastMathFlags> FMF, TTI::TargetCostKind CostKind) const {
+  // The sum of the extended i16 (i8) lanes of a GPR: a dot product with 1s.
+  if (Opcode == Instruction::Add)
+    if (unsigned N = getGPRSIMDDotpCount(ResTy, ValTy))
+      return N;
+
   if (isa<FixedVectorType>(ValTy) && !ST->useRVVForFixedLengthVectors())
     return BaseT::getExtendedReductionCost(Opcode, IsUnsigned, ResTy, ValTy,
                                            FMF, CostKind);
@@ -2508,6 +2529,46 @@ InstructionCost RISCVTTIImpl::getExtendedReductionCost(
          getArithmeticReductionCost(Opcode, ValTy, FMF, CostKind);
 }
 
+unsigned RISCVTTIImpl::getGPRSIMDDotpCount(Type *ResTy, Type *SrcTy) const {
+  auto *VTy = dyn_cast<FixedVectorType>(SrcTy);
+  if (!hasGPRSIMDDotp() || !VTy || !ResTy->isIntegerTy(32))
+    return 0;
+  unsigned EltBits = VTy->getScalarSizeInBits();
+  unsigned Bits = EltBits * VTy->getNumElements();
+  if ((EltBits != 8 && EltBits != 16) || Bits % 32)
+    return 0;
+  return Bits / 32;
+}
+
+// An i32 add reduction of the products of extended i16 (i8) lanes is one
+// pv.sdotsp.h / cv.sdotsp.h (.b) per GPR of lanes: keep it in the loop (one
+// dot product accumulated per iteration), as the vectorizer would otherwise
+// keep a vector of i32 partial sums, which has no GPR form.
+bool RISCVTTIImpl::preferInLoopReduction(RecurKind Kind, Type *Ty) const {
+  return hasGPRSIMDDotp() && vectorizeInGPRs() && Kind == RecurKind::Add &&
+         Ty->isIntegerTy(32);
+}
+
+// Vectorize by the narrow (i16, i8) loads of a loop, not its widest type
+// (the i32 of a dot product): a v2i16 or v4i8 is the GPR vector.
+bool RISCVTTIImpl::shouldMaximizeVectorBandwidth(
+    TargetTransformInfo::RegisterKind K) const {
+  if (K == TargetTransformInfo::RGK_FixedWidthVector && vectorizeInGPRs())
+    return true;
+  return BaseT::shouldMaximizeVectorBandwidth(K);
+}
+
+InstructionCost
+RISCVTTIImpl::getMulAccReductionCost(bool IsUnsigned, unsigned RedOpcode,
+                                     Type *ResTy, VectorType *Ty,
+                                     TTI::TargetCostKind CostKind) const {
+  if (RedOpcode == Instruction::Add)
+    if (unsigned N = getGPRSIMDDotpCount(ResTy, Ty))
+      return N;
+  return BaseT::getMulAccReductionCost(IsUnsigned, RedOpcode, ResTy, Ty,
+                                       CostKind);
+}
+
 InstructionCost
 RISCVTTIImpl::getStoreImmCost(Type *Ty, TTI::OperandValueInfo OpInfo,
                               TTI::TargetCostKind CostKind) const {
@@ -2533,6 +2594,8 @@ InstructionCost RISCVTTIImpl::getMemoryOpCost(unsigned Opcode, Type *Src,
                                               TTI::TargetCostKind CostKind,
                                               TTI::OperandValueInfo OpInfo,
                                               const Instruction *I) const {
+  if (isNonGPRVectorCost(Src, CostKind))
+    return InstructionCost::getInvalid();
   EVT VT = TLI->getValueType(DL, Src, true);
   // Type legalization can't handle structs, and load latency isn't handled here
   if (VT == MVT::Other ||
@@ -2592,6 +2655,8 @@ InstructionCost RISCVTTIImpl::getCmpSelInstrCost(
     unsigned Opcode, Type *ValTy, Type *CondTy, CmpInst::Predicate VecPred,
     TTI::TargetCostKind CostKind, TTI::OperandValueInfo Op1Info,
     TTI::OperandValueInfo Op2Info, const Instruction *I) const {
+  if (isNonGPRVectorCost(ValTy, CostKind))
+    return InstructionCost::getInvalid();
   // PULP Xpulpv2: for code size a compare or select of packed v2i16/v4i8 is
   // one instruction (BasicTTI would scalarize them). The throughput cost is
   // left to the generic analysis.
@@ -2979,6 +3044,8 @@ InstructionCost RISCVTTIImpl::getArithmeticInstrCost(
     unsigned Opcode, Type *Ty, TTI::TargetCostKind CostKind,
     TTI::OperandValueInfo Op1Info, TTI::OperandValueInfo Op2Info,
     ArrayRef<const Value *> Args, const Instruction *CxtI) const {
+  if (isNonGPRVectorCost(Ty, CostKind))
+    return InstructionCost::getInvalid();
 
   // TODO: Handle more cost kinds.
   if (CostKind != TTI::TCK_RecipThroughput)

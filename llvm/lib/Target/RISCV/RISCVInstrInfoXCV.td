@@ -32,6 +32,17 @@ def cv_tuimm5 : TImmLeaf<XLenVT, [{return isUInt<5>(Imm);}]>;
 def cv_uimm5  : ImmLeaf<XLenVT, [{return isUInt<5>(Imm);}]>;
 def cv_uimm10 : ImmLeaf<XLenVT, [{return isUInt<10>(Imm);}]>;
 
+// The dot product of the lanes of two v2i16 / v4i8 GPRs into an i32, signed
+// (DOTSP), unsigned (DOTUP) or unsigned operand 1 by signed operand 2
+// (DOTUSP): PULP pv.dot*, CORE-V cv.dot*; added to an i32, pv.sdot* /
+// cv.sdot*. Formed from the vector reductions and lane-wise sums of
+// products of the extended lanes (combineGPRSIMDDotp).
+def SDT_RISCVGPRDotp : SDTypeProfile<1, 2, [SDTCisVT<0, i32>, SDTCisVec<1>,
+                                            SDTCisSameAs<1, 2>]>;
+def riscv_dotsp  : RVSDNode<"DOTSP",  SDT_RISCVGPRDotp>;
+def riscv_dotup  : RVSDNode<"DOTUP",  SDT_RISCVGPRDotp>;
+def riscv_dotusp : RVSDNode<"DOTUSP", SDT_RISCVGPRDotp>;
+
 def CV_LO5: SDNodeXForm<imm, [{
   return CurDAG->getTargetConstant(N->getZExtValue() & 0x1f, SDLoc(N),
                                    N->getValueType(0));
@@ -1452,4 +1463,22 @@ let Predicates = [HasVendorXCVsimd, IsRV32] in {
     def : Pat<(VT (or  (VT GPR:$rs1), (VT GPR:$rs2))), (OR  GPR:$rs1, GPR:$rs2)>;
     def : Pat<(VT (xor (VT GPR:$rs1), (VT GPR:$rs2))), (XOR GPR:$rs1, GPR:$rs2)>;
   }
+}
+
+// The dot products (riscv_dotsp...), accumulated when added to an i32
+multiclass PatCoreVDotp<SDPatternOperator op, string inst> {
+  def : Pat<(i32 (op (v2i16 GPR:$rs1), (v2i16 GPR:$rs2))),
+            (!cast<RVInst>("CV_" # inst # "_H") GPR:$rs1, GPR:$rs2)>;
+  def : Pat<(i32 (op (v4i8 GPR:$rs1), (v4i8 GPR:$rs2))),
+            (!cast<RVInst>("CV_" # inst # "_B") GPR:$rs1, GPR:$rs2)>;
+  def : Pat<(add (i32 GPR:$rd), (i32 (op (v2i16 GPR:$rs1), (v2i16 GPR:$rs2)))),
+            (!cast<RVInst>("CV_S" # inst # "_H") GPR:$rd, GPR:$rs1, GPR:$rs2)>;
+  def : Pat<(add (i32 GPR:$rd), (i32 (op (v4i8 GPR:$rs1), (v4i8 GPR:$rs2)))),
+            (!cast<RVInst>("CV_S" # inst # "_B") GPR:$rd, GPR:$rs1, GPR:$rs2)>;
+}
+
+let Predicates = [HasVendorXCVsimd, IsRV32] in {
+  defm : PatCoreVDotp<riscv_dotsp,  "DOTSP">;
+  defm : PatCoreVDotp<riscv_dotup,  "DOTUP">;
+  defm : PatCoreVDotp<riscv_dotusp, "DOTUSP">;
 }
