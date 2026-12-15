@@ -84,19 +84,24 @@ To use a toolchain other than `$GAP_RISCV_LLVM_TOOLCHAIN`, pass
 - Link: `ld.lld` with `--no-check-sections` (the GAP9 linker scripts alias `.data_tiny_fc` and
   `.data_tiny_l1` on purpose).
 
-## The bundled C library
+## The bundled libraries
 
-`lib/clang-runtimes/riscv32-unknown-elf/` is clang's default bare-metal sysroot for
-`--target=riscv32-unknown-elf`, so plain `clang` finds its headers and libraries with no `-I`,
+They are built with this toolchain (no GCC, `gap9/ci/runtimes.sh`), for `-march=rv32imc_xgap9
+-mabi=ilp32` (GAP9 and el1), and installed where clang's bare-metal driver looks for
+`--target=riscv32-unknown-elf`, so plain `clang` finds their headers and libraries with no `-I`,
 `-L` or `--sysroot`:
 
-- `lib/libc.a`, `lib/libm.a`, `lib/libnosys.a`, `include/`: newlib
-- `lib/libgcc.a`: the compiler runtime
-- `lib/libstdc++.a`, `lib/libsupc++.a`, `include/c++/7.1.1`: the C++ library (use
-  `-stdlib=libstdc++`; the SDK does)
+- `lib/clang-runtimes/riscv32-unknown-elf/` (the sysroot):
+  - `lib/libc.a`, `lib/libm.a`, `lib/libnosys.a`, `include/`: newlib, the same source and
+    configuration as GAP9 GCC's (newlib 2.5.0 with the RISC-V port and the GAP `time.h`):
+    libc and libm export the same functions, and the headers differ in two lines (`NOTICE`)
+  - `lib/libc++.a` (with libc++abi), `include/c++/v1`: the C++ library, libc++, without
+    exceptions, threads, locales or filesystem
+- `lib/clang/<ver>/lib/riscv32-unknown-unknown-elf/libclang_rt.builtins.a`: the compiler
+  runtime (64-bit division, double and half precision), compiler-rt; the GAP9 SDK links it in
+  place of libgcc (`clang -print-libgcc-file-name` gives its path)
 
-They are the `rv32imcxgap9/ilp32` builds of GAP9 GCC 7.1.1, unchanged, so an application links
-the same libc and libm as with GCC. `NOTICE` in that directory gives their licenses.
+`NOTICE` in the sysroot gives their licenses.
 
 ## Commands
 

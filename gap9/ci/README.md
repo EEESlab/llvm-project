@@ -24,9 +24,9 @@ gh workflow run gap9-release.yml -R EEESlab/llvm-project --ref gap9 \
 | `release` | on | publish the release; off: build, test and package only (artifacts) |
 | `prerelease` | off | mark it as a pre-release (`install.sh --latest` and `gap9-llvm update` skip it without `--pre`) |
 | `changes_since` | the previous release | the ref the change list starts from (for the first release, e.g. `xcv_extended`) |
-| `sysroot_tag` | `gap9-sysroot` | the release holding the bundled C library (below) |
 
-It builds, runs the lit tests, packages, and, if the tests passed and `release` is on, publishes
+It builds, runs the lit tests, builds the runtime libraries with the new clang (`runtimes.sh`),
+packages, and, if the tests passed and `release` is on, publishes
 the release `gap9-llvm-<version>-<commit12>`. Its description (`release-notes.sh`) has the
 commands to install, use, update and uninstall it, and the commits since the previous
 `gap9-llvm-*` release (one line each, with the full messages in a collapsed block; the first
@@ -53,14 +53,16 @@ reuse the newest ccache).
   tools. `USE_LLD=0` links with the host linker.
 - `test.sh <build-dir> <out-dir>`: runs the tests in `lit-paths.txt`; fails on any failure not in
   `known-failures.txt`.
-- `sysroot.sh <gap-gcc-toolchain> <out-dir> [<tarball>]`: extracts the bundled C library (newlib
-  libc/libm, libgcc, libstdc++ and their headers, `rv32imcxgap9/ilp32`) from a GAP9 GCC toolchain
-  into clang's sysroot layout; with `<tarball>`, also packs it.
+- `runtimes.sh <build-dir> <out-dir> [<tarball>]`: builds the runtime libraries with the clang of
+  `<build-dir>`, for `rv32imc_xgap9/ilp32`, in the toolchain layout: newlib libc/libm (the
+  source and configuration of GAP9 GCC's, fetched from riscv-newlib at a pinned commit, or
+  `NEWLIB_SRC=<dir>`), the compiler-rt builtins (in place of libgcc) and libc++ with libc++abi
+  (in place of libstdc++). No GCC is needed; about a minute. With `<tarball>`, also packs it.
 - `package.sh <build-dir> <out-dir>`: writes `gap9-llvm-<version>-linux-x86_64.tar.gz` (+
-  `.sha256`) and the stamped `install.sh` from the build, the sysroot (`SYSROOT=<dir or
-  tarball>`, or `GAP_RISCV_GCC_TOOLCHAIN=<dir>` to run `sysroot.sh`) and `pkg/`, after a smoke
-  compile, a libm link and a check that two identical memory-mapped register writes stay two
-  stores.
+  `.sha256`) and the stamped `install.sh` from the build, the runtime libraries
+  (`RUNTIMES=<dir or tarball>` made by `runtimes.sh`, else it runs `runtimes.sh`) and `pkg/`,
+  after a smoke compile, a link with libm and compiler-rt, a C++ link with libc++, and a check
+  that two identical memory-mapped register writes stay two stores.
 - `release-notes.sh <tag> <sha> [<previous ref>]`: the release description, through the GitHub
   compare API (no full clone needed); `REPO=EEESlab/llvm-project` to run it locally with `gh`.
 - `pkg/`: `install.sh` (the installer; it carries a copy of `ui.sh`, which `package.sh` checks),
@@ -70,25 +72,27 @@ reuse the newest ccache).
 The same steps run locally (an `ubuntu:22.04` container gives the same glibc 2.35 baseline):
 
 ```sh
-gap9/ci/build.sh build && gap9/ci/test.sh build dist/test && \
-  GAP_RISCV_GCC_TOOLCHAIN=/usr/lib/gap_riscv_toolchain gap9/ci/package.sh build dist
+gap9/ci/build.sh build && gap9/ci/test.sh build dist/test && gap9/ci/package.sh build dist
 bash dist/install.sh --from-file dist/gap9-llvm-*-linux-x86_64.tar.gz
 ```
 
-## The sysroot in CI
+## The runtime libraries
 
-The CI container has no GAP9 GCC toolchain, so the workflow downloads the bundled C library from
-the release `gap9-sysroot` of this repository (its newest `gap9-sysroot-*.tar.xz` asset). Make
-and upload it once, and again only when the GAP9 GCC libraries change:
+Releases before these scripts bundled the libraries of GAP9 GCC 7.1.1 (newlib, libgcc,
+libstdc++). `runtimes.sh` builds them with GAP9 LLVM instead, from source, in each release:
 
-```sh
-gap9/ci/sysroot.sh /usr/lib/gap_riscv_toolchain /tmp/gap9-sysroot dist/gap9-sysroot-gcc7.1.1-1.tar.xz
-gh release create gap9-sysroot -R EEESlab/llvm-project --title "GAP9 LLVM sysroot" \
-  --notes "newlib, libgcc and libstdc++ of GAP9 GCC 7.1.1 for gap9/ci/package.sh (see gap9/ci/README.md)" \
-  dist/gap9-sysroot-gcc7.1.1-1.tar.xz dist/gap9-sysroot-gcc7.1.1-1.tar.xz.sha256
-```
+- newlib: riscv-newlib (newlib 2.5.0 with the RISC-V port) at the commit GAP9 GCC's newlib starts
+  from, plus its GAP `machine/time.h` (`CLOCKS_PER_SEC` 100000), with GAP9 GCC's configure
+  options. libc and libm export the same symbols as GAP9 GCC's; the headers differ in two lines
+  (`__sentinel` for C only, a parameter name in libc++; no `_HAVE_CC_INHIBIT_LOOP_TO_LIBCALL`, a
+  GCC attribute), and `aligned_alloc` calls `memalign` (newlib 2.5.0 has no `posix_memalign`).
+- compiler-rt builtins in place of libgcc: all the libgcc routines clang code calls (GCC's
+  unwinder is not needed: the SDKs build with `-fno-exceptions`).
+- libc++ and libc++abi (merged in `libc++.a`, as `clang++` links `-lc++` only) in place of
+  libstdc++, without exceptions, threads, locales, wide characters or filesystem.
 
-Its tag does not start with `gap9-llvm-`, so the installer never takes it for a toolchain
-release.
+The GAP9 SDK (`utils/cmake/clang_flags.cmake`) and the el SDK link the builtins by path
+(`clang -print-libgcc-file-name`) and take the libc++ headers; they fall back to `-lgcc` and
+libstdc++ with an older release.
 
 Tests not covered here: GVSoC runs and board tests (they need the GAP9 SDK or the el SDK).

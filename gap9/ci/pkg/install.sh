@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install GAP9 LLVM: clang, ld.lld, the llvm-* binutils and a bundled C/C++
-# library (newlib libc/libm, libgcc, libstdc++) for GAP9 and el1.
+# Install GAP9 LLVM: clang, ld.lld, the llvm-* binutils and the bundled runtime
+# libraries (newlib libc/libm, compiler-rt builtins, libc++) for GAP9 and el1.
 #
 # This script is a release asset on its own: download it and run it, it
 # downloads the toolchain tarball of the release it comes from and installs it.
@@ -595,10 +595,14 @@ float gap9_llvm_probe(const float *v, int n) {
   return s + __builtin_pulp_CoreCount();
 }
 EOF
-  # Compile with the bundled headers, link with the bundled libm and libgcc.
+  # Compile with the bundled headers, link with the bundled libm and compiler
+  # runtime (the compiler-rt builtins, or the libgcc of a release before them).
+  local rtlib
+  rtlib=$("$DEST/bin/clang" "${gap9[@]}" -rtlib=compiler-rt -print-libgcc-file-name 2>/dev/null) || rtlib=
+  [ -f "$rtlib" ] || rtlib=-lgcc
   { "$DEST/bin/clang" "${gap9[@]}" -c "$TMP/probe.c" -o "$obj" \
     && "$DEST/bin/clang" "${gap9[@]}" -fuse-ld=lld -nostartfiles -nostdlib -Wl,--entry=gap9_llvm_probe \
-         "$obj" -lm -lc -lgcc -o "$elf"; } > "$TMP/probe.log" 2>&1 < /dev/null || true
+         "$obj" -lm -lc "$rtlib" -o "$elf"; } > "$TMP/probe.log" 2>&1 < /dev/null || true
   if [ ! -s "$elf" ] || ! "$DEST/bin/llvm-nm" "$elf" 2>/dev/null | grep -q ' sinf$'; then
     [ "$NEW" = 1 ] && rm_abs "$DEST"
     fail "compiling and linking a GAP9 C file with libm failed: $(grep -m1 -i 'error' "$TMP/probe.log" || head -1 "$TMP/probe.log")" \

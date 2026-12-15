@@ -89,9 +89,15 @@ cmd_doctor() {
   done
   if [ ${#missing[@]} = 0 ]; then ok "clang, ld.lld and llvm-* binutils in $(ui_tilde "$ROOT/bin")"
   else bad "missing in $ROOT/bin: ${missing[*]}" "reinstall: gap9-llvm update --version $(sed -n 1p "$ROOT/VERSION") --force"; fi
-  if [ -f "$SYSROOT/lib/libm.a" ] && [ -f "$SYSROOT/lib/libc.a" ] && [ -f "$SYSROOT/lib/libgcc.a" ]; then
-    ok "bundled libc, libm, libgcc, libstdc++ in $(ui_tilde "$SYSROOT")"
-  else bad "the bundled C library is missing ($SYSROOT/lib)" "reinstall: gap9-llvm update --version $(sed -n 1p "$ROOT/VERSION") --force"; fi
+  # The compiler runtime: compiler-rt builtins, or libgcc in a release before them.
+  local rtlib
+  rtlib=$("$ROOT/bin/clang" --target=riscv32-unknown-elf -march=rv32imc_xgap9 -mabi=ilp32 -rtlib=compiler-rt \
+          -print-libgcc-file-name 2>/dev/null) || rtlib=
+  if [ -f "$SYSROOT/lib/libm.a" ] && [ -f "$SYSROOT/lib/libc.a" ] && [ -f "$SYSROOT/lib/libc++.a" ] && [ -f "$rtlib" ]; then
+    ok "bundled newlib libc and libm, libc++ in $(ui_tilde "$SYSROOT"), compiler-rt builtins in $(ui_tilde "$(dirname "$rtlib")")"
+  elif [ -f "$SYSROOT/lib/libm.a" ] && [ -f "$SYSROOT/lib/libc.a" ] && [ -f "$SYSROOT/lib/libgcc.a" ]; then
+    ok "bundled libc, libm, libgcc, libstdc++ (GAP9 GCC) in $(ui_tilde "$SYSROOT")"
+  else bad "the bundled runtime libraries are missing ($SYSROOT/lib, $rtlib)" "reinstall: gap9-llvm update --version $(sed -n 1p "$ROOT/VERSION") --force"; fi
   local tc=${GAP_RISCV_LLVM_TOOLCHAIN:-}
   if [ -z "$tc" ]; then
     bad "GAP_RISCV_LLVM_TOOLCHAIN is not set: the SDK cannot find GAP9 LLVM" "source $(ui_tilde "$PREFIX/env.sh") (new shells do it from your rc file)"
