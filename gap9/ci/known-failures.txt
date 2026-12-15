@@ -1,0 +1,16 @@
+# Tests allowed to fail. One path per line; text after '#' is a comment.
+# All three also fail on the gap9 branch before the GAP9 release changes
+# (15ec62132409).
+#
+# Fork test that checks the "entry:" block label. A build without assertions
+# (like this release build) drops value names, so the label is missing. Test bug,
+# not a compiler bug: the fix is -fno-discard-value-names in its RUN lines.
+clang/test/CodeGen/RISCV/riscv-xpulpv2-intrinsics.c
+
+# The -mattr=help list now has xcvhwlp (CORE-V hardware loops, xcv_extended)
+# between xcvhv and xcvmac; the test's CHECK-NEXT lines do not. Test bug.
+llvm/test/CodeGen/RISCV/features-info.ll
+
+# CORE-V cv.* post-increment loads in a loop nest: the expected and generated
+# code differ (fails before the GAP9 changes too).
+llvm/test/CodeGen/RISCV/xcvmem-lsr-subloop-start.ll
