@@ -1,6 +1,6 @@
-# GAP9 LLVM terminal helpers: colours, symbols, check lines, spinner, box.
+# EL LLVM terminal helpers: colours, symbols, check lines, spinner, box.
 # shellcheck shell=bash
-# Sourced by bin/gap9-llvm (installed as share/gap9-llvm/ui.sh).  The
+# Sourced by bin/el-llvm (installed as share/el-llvm/ui.sh).  The
 # installer, which is downloaded on its own, carries an identical copy between
 # its "ui.sh begin" and "ui.sh end" lines; package.sh checks that the
 # two match.  Plain bash, no dependencies; every name starts with ui_ / UI_.

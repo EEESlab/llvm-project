@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the GAP9 LLVM runtime libraries with the GAP9 LLVM itself: no GCC.
+# Build the EL LLVM runtime libraries with the EL LLVM itself: no GCC.
 #
-#   gap9/ci/runtimes.sh <build-dir> <out-dir> [<tarball>]
+#   el_gap/ci/runtimes.sh <build-dir> <out-dir> [<tarball>]
 #
-# <build-dir> is a GAP9 LLVM build (gap9/ci/build.sh): its clang, lld and
+# <build-dir> is an EL LLVM build (el_gap/ci/build.sh): its clang, lld and
 # llvm-ar build the libraries. <out-dir> receives the part of the toolchain
 # layout they go to, where clang's bare-metal driver looks by default for
 # --target=riscv32-unknown-elf (package.sh copies it into the toolchain):
@@ -47,7 +47,7 @@ NEWLIB_COMMIT=${NEWLIB_COMMIT:-ccd8a0a4ffbbc00400892334eaf64a1616302b35}
 
 BIN=$BLD/bin
 for t in clang clang++ ld.lld llvm-ar llvm-ranlib llvm-nm llvm-readelf llvm-objdump llvm-strip; do
-  [ -x "$BIN/$t" ] || { echo "runtimes.sh: $BIN/$t not found: build with gap9/ci/build.sh first" >&2; exit 1; }
+  [ -x "$BIN/$t" ] || { echo "runtimes.sh: $BIN/$t not found: build with el_gap/ci/build.sh first" >&2; exit 1; }
 done
 CLANG_MAJOR=$(sed -n 's/^#define CLANG_VERSION_MAJOR \([0-9]*\).*/\1/p' "$BLD/tools/clang/include/clang/Basic/Version.inc")
 TRIPLE=riscv32-unknown-elf
@@ -140,9 +140,9 @@ EOF
 # __sentinel (an attribute macro no newlib header uses) is a parameter name in
 # libc++: C only. With _HAVE_CC_INHIBIT_LOOP_TO_LIBCALL (newlib.h, GCC only),
 # these are the two header differences with GAP9 GCC's newlib.
-perl -0pi -e 's/^(#define\t__sentinel\b[^\n]*)$/#ifndef __cplusplus \/* GAP9 LLVM: a parameter name in libc++ *\/\n$1\n#endif/mg' \
+perl -0pi -e 's/^(#define\t__sentinel\b[^\n]*)$/#ifndef __cplusplus \/* EL LLVM: a parameter name in libc++ *\/\n$1\n#endif/mg' \
   "$NL/newlib/libc/include/sys/cdefs.h"
-[ "$(grep -c 'GAP9 LLVM: a parameter name in libc++' "$NL/newlib/libc/include/sys/cdefs.h")" = 2 ] \
+[ "$(grep -c 'EL LLVM: a parameter name in libc++' "$NL/newlib/libc/include/sys/cdefs.h")" = 2 ] \
   || { echo "runtimes.sh: cannot patch __sentinel in newlib's sys/cdefs.h" >&2; exit 1; }
 
 # aligned_alloc calls posix_memalign, which newlib 2.5.0 has only in its Linux
@@ -204,8 +204,8 @@ cp -r "$WORK/cxx-install/include/c++" "$SR/include/"
 cp "$WORK/cxx-install/lib"/{libc++.a,libc++abi.a,libc++experimental.a} "$SR/lib/"
 
 cat > "$SR/NOTICE" <<EOF
-GAP9 LLVM sysroot (multilib rv32imc_xgap9/ilp32), built with GAP9 LLVM
-(gap9/ci/runtimes.sh).
+EL LLVM sysroot (multilib rv32imc_xgap9/ilp32), built with EL LLVM
+(el_gap/ci/runtimes.sh).
 
   lib/libc.a lib/libg.a lib/libm.a lib/libnosys.a, include/ (except c++/)
       newlib 2.5.0 with the RISC-V port ($NEWLIB_REPO
