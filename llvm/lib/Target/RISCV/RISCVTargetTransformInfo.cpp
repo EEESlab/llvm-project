@@ -50,6 +50,14 @@ static cl::opt<unsigned>
                              "vectorization while tail-folding."),
                     cl::init(5), cl::Hidden);
 
+// Do not unroll a loop that contains other loops (see
+// getUnrollingPreferences). Default: on for PULP (GAP9, Ri5ky), off
+// elsewhere; =true also turns it on for CORE-V (XCVhwlp) and others.
+static cl::opt<cl::boolOrDefault> NoUnrollOuterLoops(
+    "riscv-no-unroll-outer-loops", cl::Hidden,
+    cl::desc("Do not unroll loops that contain loops (default: on for "
+             "PULP targets only)"));
+
 static cl::opt<bool> EnableOrLikeSelectOpt("enable-riscv-or-like-select",
                                            cl::init(true), cl::Hidden);
 
@@ -3178,7 +3186,12 @@ void RISCVTTIImpl::getUnrollingPreferences(
   // kernel typically finds cold at each call: e.g. FFT Radix2FFT_DIF_Par_f16
   // got 40% more code than with GAP9 GCC (which does not unroll these
   // loops) and ~400 cycles of extra instruction-cache misses per call.
-  if (ST->hasPULPExtV2() && !L->isInnermost()) {
+  // -riscv-no-unroll-outer-loops=true applies this to the other targets
+  // (CORE-V XCVhwlp), =false turns it off.
+  bool NoOuterUnroll = NoUnrollOuterLoops == cl::BOU_UNSET
+                           ? ST->hasPULPExtV2()
+                           : NoUnrollOuterLoops == cl::BOU_TRUE;
+  if (NoOuterUnroll && !L->isInnermost()) {
     BasicTTIImplBase::getUnrollingPreferences(L, SE, UP, ORE);
     UP.Threshold = 0;
     UP.PartialThreshold = 0;
