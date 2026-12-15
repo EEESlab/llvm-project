@@ -79,7 +79,8 @@ else
 fi
 SR=$P/lib/clang-runtimes/riscv32-unknown-elf
 BUILTINS=lib/clang/$CLANG_MAJOR/lib/riscv32-unknown-unknown-elf/libclang_rt.builtins.a
-for f in "$SR/lib/libc.a" "$SR/lib/libm.a" "$SR/lib/libc++.a" "$SR/include/math.h" "$SR/include/c++/v1/vector" "$P/$BUILTINS"; do
+CV32E40P_BUILTINS=lib/clang/$CLANG_MAJOR/lib/riscv32-unknown-unknown-elf/cv32e40p/libclang_rt.builtins.a
+for f in "$SR/lib/libc.a" "$SR/lib/libm.a" "$SR/lib/libc++.a" "$SR/include/math.h" "$SR/include/c++/v1/vector" "$P/$BUILTINS" "$P/$CV32E40P_BUILTINS"; do
   [ -f "$f" ] || { echo "package.sh: the runtimes ($RUNTIMES) have no ${f#"$P"/}" >&2; exit 1; }
 done
 
@@ -126,6 +127,20 @@ EOF
 # Two identical memory-mapped register writes stay two stores (DMA FIFO).
 [ "$("$P/bin/llvm-objdump" -d --no-show-raw-insn "$STAGE/t.o" | awk '/<dma_push>:/{on=1;next} /^$/{on=0} on && /\tsw\t/' | wc -l)" = 2 ] \
   || { echo "package.sh: dma_push does not have two stores" >&2; exit 1; }
+# el1 CV32E40P: the CORE-V ISA, linked as the el SDK does, with the CV32E40P
+# builtins, which use the CORE-V encodings and none of the xgap9 (PULP v2) ones.
+CV32E40P=(--target=riscv32-unknown-elf -march=rv32imc_zicsr_zifencei_zfinx_xcvhwlp_xcvmem_xcvmac_xcvalu_xcvsimd_xcvbi_xcvelw_xcvbitmanip -mabi=ilp32 -mcpu=cv32e40p -O2)
+cat > "$STAGE/t3.c" <<'EOF'
+long long f(long long a, long long b, double x) { return a / b + (long long)(x * 3.5); }
+EOF
+"$P/bin/clang" "${CV32E40P[@]}" -fuse-ld=lld -nostartfiles -nostdlib -Wl,--entry=f -Wl,--gc-sections \
+  "$STAGE/t3.c" "$P/$CV32E40P_BUILTINS" -o "$STAGE/t3.elf"
+"$P/bin/llvm-nm" "$STAGE/t3.elf" | grep -q ' __divdi3$' || { echo "package.sh: the CV32E40P smoke link did not take __divdi3 from compiler-rt" >&2; exit 1; }
+"$P/bin/llvm-objdump" -d --mattr=+xcvalu,+xcvmac,+xcvbitmanip "$P/$CV32E40P_BUILTINS" | grep -c $'\tcv\\.' > /dev/null \
+  || { echo "package.sh: the CV32E40P builtins have no CORE-V instructions" >&2; exit 1; }
+if "$P/bin/llvm-objdump" -d --mattr=+xgap9 "$P/$CV32E40P_BUILTINS" | grep -c $'\tp\\.' > /dev/null; then
+  echo "package.sh: the CV32E40P builtins have xgap9 instructions" >&2; exit 1
+fi
 # C++: the clang++ default link, libc++ (with libc++abi) and newlib's malloc.
 cat > "$STAGE/t.cpp" <<'EOF'
 #include <vector>

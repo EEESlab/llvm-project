@@ -93,7 +93,8 @@ libstdc++). `runtimes.sh` builds them with EL LLVM instead, from source, in each
   (`__sentinel` for C only, a parameter name in libc++; no `_HAVE_CC_INHIBIT_LOOP_TO_LIBCALL`, a
   GCC attribute), and `aligned_alloc` calls `memalign` (newlib 2.5.0 has no `posix_memalign`).
 - compiler-rt builtins in place of libgcc: all the libgcc routines clang code calls (GCC's
-  unwinder is not needed: the SDKs build with `-fno-exceptions`).
+  unwinder is not needed: the SDKs build with `-fno-exceptions`). A second copy, built for
+  the CORE-V ISA of the el1 CV32E40P cores, is in `cv32e40p/` next to the first one.
 - libc++ and libc++abi (merged in `libc++.a`, as `clang++` links `-lc++` only) in place of
   libstdc++, without exceptions, threads, locales, wide characters or filesystem.
 

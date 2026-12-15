@@ -64,8 +64,11 @@ make toolchain=llvm target=el.el1.evk all run     # or target=gap.gap9.evk
 gvrun --target el.el1.evk --parameter <app>/toolchain=llvm build run   # gvrun flow
 ```
 
-el1 with CV32E40P cores (`el.el1.evk:config.core=cv32e40p`) is built with the CORE-V LLVM
-(`COREV_LLVM_TOOLCHAIN`, see the el SDK README), not with this toolchain.
+el1 with CV32E40P cores (`el.el1.evk:config.core=cv32e40p`) is built with this toolchain only
+(`GAP_RISCV_LLVM_TOOLCHAIN`, no `toolchain=` needed). The release has a second copy of the
+compiler-rt builtins for its ISA, the CORE-V extensions
+(`lib/clang/<ver>/lib/riscv32-unknown-unknown-elf/cv32e40p/libclang_rt.builtins.a`), which the
+el SDK links by path: the GAP9 builtins use PULP v2 encodings the CV32E40P cannot run.
 
 ## Build NNTool generated projects with it
 
