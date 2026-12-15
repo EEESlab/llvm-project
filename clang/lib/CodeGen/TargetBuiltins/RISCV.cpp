@@ -1230,6 +1230,48 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   if (BuiltinID == RISCV::BI__builtin_shuffle)
     return EmitPULPBuiltinShuffle(*this, E);
 
+  // PULP/GAP9 offset stores (PMSIS GAP_WRITE, GAP_WRITE_VOL, GAP_WRITE_PTR):
+  // value, base, byte offset. They write memory-mapped peripheral registers,
+  // so like GAP9 GCC every call is one store that is never merged, removed or
+  // reordered with other volatile accesses: a volatile store at base + offset
+  // (sw/sh/sb, or p.sw/p.sh/p.sb rs2, rs3(rs1) for a register offset). The
+  // llvm.riscv.pulp.* write intrinsics only write memory, and EarlyCSE merges
+  // two identical ones (e.g. the DMA FIFO pushes of a 2D copy with
+  // stride == length).
+  {
+    llvm::Type *StoreTy = nullptr;
+    switch (BuiltinID) {
+    case RISCV::BI__builtin_pulp_OffsetedWrite:
+    case RISCV::BI__builtin_pulp_write_base_off:
+    case RISCV::BI__builtin_pulp_write_base_off_v:
+      StoreTy = Int32Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedWriteHalf:
+      StoreTy = Int16Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedWriteByte:
+      StoreTy = Int8Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedWritePtr:
+      StoreTy = Builder.getPtrTy();
+      break;
+    default:
+      break;
+    }
+    if (StoreTy) {
+      Value *Val = EmitScalarExpr(E->getArg(0));
+      Value *Base = EmitScalarExpr(E->getArg(1));
+      Value *Off = EmitScalarExpr(E->getArg(2));
+      if (StoreTy->isIntegerTy())
+        Val = Builder.CreateTrunc(Val, StoreTy);
+      Value *Addr = Builder.CreateGEP(Int8Ty, Base, Off);
+      // The void store is the result: a null Value means unsupported.
+      return Builder.CreateAlignedStore(
+          Val, Addr, CGM.getDataLayout().getABITypeAlign(StoreTy),
+          /*isVolatile=*/true);
+    }
+  }
+
   // GAP9 half-precision absolute value (task 20/F041): clear the sign bit of
   // each 16-bit lane and nothing else (GCC: fabs.h, fabs.ah, vfabs.h,
   // vfabs.ah; no FP exception, NaN payloads kept).
