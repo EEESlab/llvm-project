@@ -1639,6 +1639,22 @@ def : Pat<(dotup_sc_b GPRAV4:$rs1, simm6:$sci),
 
 def : PatV2V2<dotsp_h , PV_DOTSP_H>;
 
+// The dot products formed by combineGPRSIMDDotp (riscv_dotsp...),
+// accumulated when added to an i32
+multiclass PatPulpDotp<SDPatternOperator Op, string inst> {
+  def : PatV2V2<Op, !cast<RVInst>("PV_" # inst # "_H")>;
+  def : PatV4V4<Op, !cast<RVInst>("PV_" # inst # "_B")>;
+  def : Pat<(add (i32 GPR:$rd), (Op GPRAV2:$rs1, GPRAV2:$rs2)),
+            (!cast<RVInst>("PV_S" # inst # "_H") (i32 GPR:$rd), GPRAV2:$rs1,
+                                                 GPRAV2:$rs2)>;
+  def : Pat<(add (i32 GPR:$rd), (Op GPRAV4:$rs1, GPRAV4:$rs2)),
+            (!cast<RVInst>("PV_S" # inst # "_B") (i32 GPR:$rd), GPRAV4:$rs1,
+                                                 GPRAV4:$rs2)>;
+}
+defm : PatPulpDotp<riscv_dotsp,  "DOTSP">;
+defm : PatPulpDotp<riscv_dotup,  "DOTUP">;
+defm : PatPulpDotp<riscv_dotusp, "DOTUSP">;
+
 def : Pat<(dotsp_sc_h GPRAV2:$rs1, (sext_inreg (i32 GPR:$rs2), i16)),
           (PV_DOTSP_SC_H GPRAV2:$rs1, (i32 GPR:$rs2))>;
 

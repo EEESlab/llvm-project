@@ -27,6 +27,7 @@
 namespace llvm {
 
 extern cl::opt<bool> EnableXCVPackedFPVectorize;
+extern cl::opt<bool> EnablePULPVectorize;
 
 class RISCVTTIImpl final : public BasicTTIImplBase<RISCVTTIImpl> {
   using BaseT = BasicTTIImplBase<RISCVTTIImpl>;
@@ -180,8 +181,48 @@ public:
   bool getTgtMemIntrinsic(IntrinsicInst *Inst,
                           MemIntrinsicInfo &Info) const override;
 
+  /// The loop and SLP vectorizers form 32-bit vectors held in a GPR: CORE-V
+  /// with packed FP (-riscv-xcv-packed-fp-vectorize) or PULP
+  /// (-riscv-pulp-vectorize).
+  bool vectorizeInGPRs() const {
+    return (ST->hasXCVPackedFPType() && EnableXCVPackedFPVectorize) ||
+           (ST->hasPULPExtV2() && !ST->is64Bit() && EnablePULPVectorize);
+  }
+
+  /// With vectorizeInGPRs, a throughput cost of a fixed vector that has no
+  /// GPR form (lanes other than i8, i16, f16, bf16: e.g. the <4 x i32> of
+  /// the i32 operations of a loop vectorized by its i8 loads) is invalid: it
+  /// would be scalarized and repacked. An i32 dot product of extended i16
+  /// (i8) lanes is costed as a whole (getMulAccReductionCost).
+  bool isNonGPRVectorCost(Type *Ty, TTI::TargetCostKind CostKind) const {
+    auto *VTy = dyn_cast<FixedVectorType>(Ty);
+    if (!VTy || CostKind != TTI::TCK_RecipThroughput || !vectorizeInGPRs())
+      return false;
+    Type *E = VTy->getElementType();
+    return !(E->isIntegerTy(8) || E->isIntegerTy(16) || E->isHalfTy() ||
+             E->isBFloatTy());
+  }
+
+  /// PULP (pv.dotsp, pv.sdotsp...) or CORE-V XCVsimd (cv.dotsp, cv.sdotsp...)
+  /// dot products of the v2i16 / v4i8 lanes of a GPR into an i32.
+  bool hasGPRSIMDDotp() const {
+    return (ST->hasPULPExtV2() || ST->hasVendorXCVsimd()) && !ST->is64Bit() &&
+           !ST->hasStdExtP() && !ST->hasVInstructions();
+  }
+  /// The number of GPR dot products (one per 32 bits of \p SrcTy) of an
+  /// i32 add reduction of the extended lanes of \p SrcTy, or 0.
+  unsigned getGPRSIMDDotpCount(Type *ResTy, Type *SrcTy) const;
+
+  bool preferInLoopReduction(RecurKind Kind, Type *Ty) const override;
+  bool shouldMaximizeVectorBandwidth(
+      TargetTransformInfo::RegisterKind K) const override;
+  InstructionCost
+  getMulAccReductionCost(bool IsUnsigned, unsigned RedOpcode, Type *ResTy,
+                         VectorType *Ty,
+                         TTI::TargetCostKind CostKind) const override;
+
   unsigned getMinVectorRegisterBitWidth() const override {
-    if (ST->hasXCVPackedFPType() && EnableXCVPackedFPVectorize)
+    if (vectorizeInGPRs())
       return 32;
     return ST->useRVVForFixedLengthVectors() ? 16 : 0;
   }
@@ -497,8 +538,8 @@ public:
       // only register that can be used to hold a mask.
       // FIXME: Should we conservatively return 31 as the number of usable
       // vector registers?
-      if (ST->hasXCVPackedFPType() && EnableXCVPackedFPVectorize)
-        return 31; // CORE-V Xcvhv / XCVbfv vectors share the GPRs.
+      if (vectorizeInGPRs())
+        return 31; // CORE-V Xcvhv / XCVbfv, PULP vectors share the GPRs.
       return ST->hasVInstructions() ? 32 : 0;
     }
     llvm_unreachable("unknown register class");
