@@ -675,7 +675,8 @@ int32_t test_builtin_pulp_OffsetedRead(int32_t *data) {
 
 // CHECK-LABEL: @test_builtin_pulp_OffsetedWrite(
 // CHECK:         [[PTR:%.*]] = load ptr, ptr %data.addr, align 4
-// CHECK:         call void @llvm.riscv.pulp.OffsetedWrite(i32 1, ptr [[PTR]], i32 4)
+// CHECK:         [[ADDR:%.*]] = getelementptr i8, ptr [[PTR]], i32 4
+// CHECK-NEXT:    store volatile i32 1, ptr [[ADDR]], align 4
 //
 void test_builtin_pulp_OffsetedWrite(int32_t *data) {
   __builtin_pulp_OffsetedWrite(1, data, 4);
@@ -691,7 +692,8 @@ int16_t test_builtin_pulp_OffsetedReadHalf(int16_t *data) {
 
 // CHECK-LABEL: @test_builtin_pulp_OffsetedWriteHalf(
 // CHECK:         [[PTR:%.*]] = load ptr, ptr %data.addr, align 4
-// CHECK:         call void @llvm.riscv.pulp.OffsetedWriteHalf(i32 1, ptr [[PTR]], i32 4)
+// CHECK:         [[ADDR:%.*]] = getelementptr i8, ptr [[PTR]], i32 4
+// CHECK-NEXT:    store volatile i16 1, ptr [[ADDR]], align 2
 //
 void test_builtin_pulp_OffsetedWriteHalf(int16_t *data) {
   __builtin_pulp_OffsetedWriteHalf(1, data, 4);
@@ -707,7 +709,8 @@ char test_builtin_pulp_OffsetedReadByte(char *data) {
 
 // CHECK-LABEL: @test_builtin_pulp_OffsetedWriteByte(
 // CHECK:         [[PTR:%.*]] = load ptr, ptr %data.addr, align 4
-// CHECK:         call void @llvm.riscv.pulp.OffsetedWriteByte(i32 1, ptr [[PTR]], i32 4)
+// CHECK:         [[ADDR:%.*]] = getelementptr i8, ptr [[PTR]], i32 4
+// CHECK-NEXT:    store volatile i8 1, ptr [[ADDR]], align 1
 //
 void test_builtin_pulp_OffsetedWriteByte(char *data) {
   __builtin_pulp_OffsetedWriteByte(1, data, 4);
@@ -723,7 +726,8 @@ int32_t test_builtin_pulp_read_base_off(int32_t* data) {
 
 // CHECK-LABEL: @test_builtin_pulp_write_base_off(
 // CHECK:         [[PTR:%.*]] = load ptr, ptr %data.addr, align 4
-// CHECK:         call void @llvm.riscv.pulp.write.base.off(i32 1, ptr [[PTR]], i32 15)
+// CHECK:         [[ADDR:%.*]] = getelementptr i8, ptr [[PTR]], i32 15
+// CHECK-NEXT:    store volatile i32 1, ptr [[ADDR]], align 4
 //
 void test_builtin_pulp_write_base_off(int32_t* data) {
   __builtin_pulp_write_base_off(0x1, data, 0xF);
@@ -739,7 +743,8 @@ int32_t test_builtin_pulp_read_base_off_v(int32_t* data) {
 
 // CHECK-LABEL: @test_builtin_pulp_write_base_off_v(
 // CHECK:         [[PTR:%.*]] = load ptr, ptr %data.addr, align 4
-// CHECK:         call void @llvm.riscv.pulp.write.base.off.v(i32 1, ptr [[PTR]], i32 15)
+// CHECK:         [[ADDR:%.*]] = getelementptr i8, ptr [[PTR]], i32 15
+// CHECK-NEXT:    store volatile i32 1, ptr [[ADDR]], align 4
 //
 void test_builtin_pulp_write_base_off_v(int32_t* data) {
   __builtin_pulp_write_base_off_v(0x1, data, 0xF);
@@ -1255,4 +1260,17 @@ v4s test_builtin_pulp_shuffle4b(v4s x, v4s y, v4s mask) {
 //
 v4s test_builtin_pulp_shuffleb(v4s x, v4s mask) {
   return __builtin_pulp_shuffleb(x, mask);
+}
+
+// The offset stores are memory-mapped register writes (PMSIS GAP_WRITE): two
+// identical ones stay two stores (e.g. the DMA FIFO pushes of a 2D copy with
+// stride == length), even at -O2.
+// RUN: %clang_cc1 -triple riscv32 -target-feature +xpulpv -O2 -emit-llvm %s \
+// RUN:   -o - | FileCheck %s --check-prefix=OPT
+// OPT-LABEL: @test_builtin_pulp_OffsetedWrite_twice(
+// OPT:         store volatile i32 1568, ptr [[P:%.*]], align 4
+// OPT-NEXT:    store volatile i32 1568, ptr [[P]], align 4
+void test_builtin_pulp_OffsetedWrite_twice(int32_t *data) {
+  __builtin_pulp_OffsetedWrite(1568, data, 0);
+  __builtin_pulp_OffsetedWrite(1568, data, 0);
 }
