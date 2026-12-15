@@ -1,10 +1,10 @@
 ; RUN: opt -passes=slp-vectorizer -mtriple=riscv32 -mattr=+m,+xcvhv,+xcvsimd \
 ; RUN:   -riscv-xcv-packed-fp-vectorize -S < %s | FileCheck %s --check-prefix=VEC
 ; RUN: opt -passes=slp-vectorizer -mtriple=riscv32 -mattr=+m,+xcvhv,+xcvsimd \
-; RUN:   -S < %s | FileCheck %s --check-prefix=NOVEC
+; RUN:   -riscv-xcv-packed-fp-vectorize=false -S < %s | FileCheck %s --check-prefix=NOVEC
 
-; CORE-V Xcvhv: two adjacent half FMAs become one <2 x half> operation when
-; the vectorizers are allowed to form 32-bit GPR vectors.
+; CORE-V Xcvhv: two adjacent half FMAs become one <2 x half> operation (the
+; default, -riscv-xcv-packed-fp-vectorize); not with =false.
 
 define void @axpy2(ptr align 4 %y, ptr align 4 %x, half %a) {
 ; VEC-LABEL: @axpy2(

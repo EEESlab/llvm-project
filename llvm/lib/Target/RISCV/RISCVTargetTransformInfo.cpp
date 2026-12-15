@@ -61,18 +61,31 @@ static cl::opt<cl::boolOrDefault> NoUnrollOuterLoops(
 static cl::opt<bool> EnableOrLikeSelectOpt("enable-riscv-or-like-select",
                                            cl::init(true), cl::Hidden);
 
+// Auto-vectorization of scalar C code on the cores whose SIMD vectors are
+// held in a GPR (32 bits: v4i8, v2i16, v2f16, v2bf16). With these options
+// the loop and SLP vectorizers see a 32-bit vector register, so that a
+// scalar loop or a straight-line sequence becomes the packed instructions:
+// e.g. an int16 dot product a[i] * b[i] becomes word loads and one
+// pv.sdotsp.h / cv.sdotsp.h per two lanes, a loop of f16 multiplies
+// vfmul.h / cv.vfmul.h of two lanes. A loop is vectorized when the cost
+// model finds it cheaper (it then has run-time checks and a scalar
+// remainder loop); an operation that has no GPR vector form (i32 or f32
+// lanes) is not vectorized. On by default; =false keeps the scalar code
+// (the explicit vector types and builtins still give the SIMD
+// instructions).
 cl::opt<bool> llvm::EnableXCVPackedFPVectorize(
     "riscv-xcv-packed-fp-vectorize",
-    cl::desc("Let the loop and SLP vectorizers form 32-bit vectors held in a "
-             "GPR on cores with CORE-V packed FP (XCVhv <2 x half>, XCVbfv "
-             "<2 x bfloat>)"),
-    cl::init(false), cl::Hidden);
+    cl::desc("Auto-vectorize into 32-bit vectors held in a GPR on CORE-V "
+             "cores with packed FP (XCVhv <2 x half>, XCVbfv <2 x bfloat>; "
+             "with XCVsimd also v4i8, v2i16), e.g. CV32E40P (default on)"),
+    cl::init(true), cl::Hidden);
 
 cl::opt<bool> llvm::EnablePULPVectorize(
     "riscv-pulp-vectorize",
-    cl::desc("Let the loop and SLP vectorizers form 32-bit vectors held in a "
-             "GPR on PULP cores (v4i8, v2i16, GAP9 v2f16 / v2bf16)"),
-    cl::init(false), cl::Hidden);
+    cl::desc("Auto-vectorize into 32-bit vectors held in a GPR on PULP "
+             "cores, GAP9 and Ri5ky (v4i8, v2i16; GAP9 also v2f16, v2bf16) "
+             "(default on)"),
+    cl::init(true), cl::Hidden);
 
 /// True if \p Ty is a fixed vector that type legalization turns into v2f16
 /// or v2bf16 pieces held in GPRs (CORE-V Xcvhv, XCVbfv).
@@ -548,10 +561,10 @@ RISCVTTIImpl::getRegisterBitWidth(TargetTransformInfo::RegisterKind K) const {
   case TargetTransformInfo::RGK_Scalar:
     return TypeSize::getFixed(ST->getXLen());
   case TargetTransformInfo::RGK_FixedWidthVector:
-    // CORE-V Xcvhv / XCVbfv: a GPR holds a <2 x half> or <2 x bfloat>.
-    // Opt-in (see EnableXCVPackedFPVectorize), as it makes 32-bit vectors of every
-    // element type candidates and only v2f16 / v2bf16 have packed
-    // instructions.
+    // CORE-V (Xcvhv, XCVbfv, XCVsimd) and PULP: a GPR holds a v4i8, v2i16,
+    // v2f16 or v2bf16 (-riscv-xcv-packed-fp-vectorize, -riscv-pulp-vectorize,
+    // on by default). Vectors of the other element types have no valid cost
+    // (isNonGPRVectorCost).
     if (vectorizeInGPRs())
       return TypeSize::getFixed(32);
     return TypeSize::getFixed(
