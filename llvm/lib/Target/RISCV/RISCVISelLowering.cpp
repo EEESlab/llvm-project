@@ -1189,11 +1189,15 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
       setOperationAction({ISD::MULHS, ISD::MULHU}, VT, Expand);
     }
 
-    setLoadExtAction(ISD::EXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
-    setLoadExtAction(ISD::SEXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
-    setLoadExtAction(ISD::ZEXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
-
-    setTruncStoreAction(MVT::v2i16, MVT::v2i8, Expand);
+    // No extending loads or truncating stores of the packed vectors (e.g.
+    // v2i16 <-> v2i8, or the v4i8 <-> v4i1 of a vectorized mask stored to
+    // the stack to be bitcast), as for XCVsimd: they are scalarized.
+    for (MVT VT : {MVT::v2i16, MVT::v4i8})
+      for (MVT OtherVT : MVT::integer_fixedlen_vector_valuetypes()) {
+        setTruncStoreAction(VT, OtherVT, Expand);
+        setLoadExtAction({ISD::EXTLOAD, ISD::SEXTLOAD, ISD::ZEXTLOAD}, VT,
+                         OtherVT, Expand);
+      }
 
     setTargetDAGCombine(ISD::BR);
 
@@ -2340,6 +2344,10 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
                        ISD::AND, ISD::OR, ISD::XOR, ISD::SETCC, ISD::SELECT,
                        ISD::SRA});
   setTargetDAGCombine(ISD::SIGN_EXTEND_INREG);
+  // GPR SIMD dot products (combineGPRSIMDDotp)
+  if ((Subtarget.hasPULPExtV2() || Subtarget.hasVendorXCVsimd()) &&
+      !Subtarget.is64Bit())
+    setTargetDAGCombine(ISD::VECREDUCE_ADD);
 
   if (Subtarget.hasStdExtFOrZfinx())
     setTargetDAGCombine({ISD::FADD, ISD::FMAXNUM, ISD::FMINNUM, ISD::FMUL});
@@ -21989,6 +21997,332 @@ static SDValue foldReduceOperandViaVDOT4A(SDValue InVec, const SDLoc &DL,
       {DAG.getConstant(0, DL, ResVT), A.getOperand(0), B.getOperand(0)});
 }
 
+// PULP (pv.dotsp, pv.sdotsp...) and CORE-V XCVsimd (cv.dotsp, cv.sdotsp...):
+// an i32 add reduction of the products of extended i16 (i8) lanes, as the
+// loop and SLP vectorizers form for a dot product written in C
+//   (vecreduce_add (mul (sext X), (sext Y)))
+// is one dot product per GPR of X and Y lanes (v2i16, v4i8), and the sum of
+// extended lanes (vecreduce_add (ext X)) the dot product with 1s. Mixed
+// signedness is DOTUSP, unsigned operand first. The isel patterns
+// accumulate a dot product added to an i32 (pv.sdotsp / cv.sdotsp).
+static SDValue combineGPRSIMDDotp(SDNode *N, SelectionDAG &DAG,
+                                  const RISCVSubtarget &Subtarget) {
+  if (!(Subtarget.hasPULPExtV2() || Subtarget.hasVendorXCVsimd()) ||
+      Subtarget.is64Bit() || Subtarget.hasStdExtP() ||
+      Subtarget.hasVInstructions() || N->getValueType(0) != MVT::i32)
+    return SDValue();
+  SDValue Op = N->getOperand(0);
+  EVT OpVT = Op.getValueType();
+  if (!OpVT.isFixedLengthVector() || OpVT.getVectorElementType() != MVT::i32)
+    return SDValue();
+
+  auto isExt = [](SDValue V) {
+    return V.getOpcode() == ISD::SIGN_EXTEND ||
+           V.getOpcode() == ISD::ZERO_EXTEND;
+  };
+  SDValue A, B;
+  if (Op.getOpcode() == ISD::MUL && isExt(Op.getOperand(0)) &&
+      isExt(Op.getOperand(1))) {
+    A = Op.getOperand(0);
+    B = Op.getOperand(1);
+  } else if (isExt(Op)) {
+    A = Op;
+  } else {
+    return SDValue();
+  }
+  SDValue X = A.getOperand(0);
+  EVT XVT = X.getValueType();
+  EVT EltVT = XVT.getVectorElementType();
+  if (EltVT != MVT::i16 && EltVT != MVT::i8)
+    return SDValue();
+  unsigned Lanes = 32 / EltVT.getSizeInBits();
+  unsigned NumElts = XVT.getVectorNumElements();
+  if (NumElts % Lanes)
+    return SDValue();
+  bool USA = A.getOpcode() == ISD::ZERO_EXTEND;
+  SDLoc DL(N);
+  SDValue Y;
+  bool USB = USA;
+  if (B) {
+    Y = B.getOperand(0);
+    USB = B.getOpcode() == ISD::ZERO_EXTEND;
+    if (Y.getValueType() != XVT)
+      return SDValue();
+    // DOTUSP: the unsigned operand first
+    if (!USA && USB) {
+      std::swap(X, Y);
+      std::swap(USA, USB);
+    }
+  } else {
+    Y = DAG.getConstant(1, DL, XVT);
+  }
+  unsigned Opc = USA ? (USB ? RISCVISD::DOTUP : RISCVISD::DOTUSP)
+                     : RISCVISD::DOTSP;
+  MVT PartVT = MVT::getVectorVT(EltVT.getSimpleVT(), Lanes);
+  SDValue Res;
+  for (unsigned I = 0; I < NumElts; I += Lanes) {
+    auto Part = [&](SDValue V) {
+      if (NumElts == Lanes)
+        return V;
+      return DAG.getNode(ISD::EXTRACT_SUBVECTOR, DL, PartVT, V,
+                         DAG.getVectorIdxConstant(I, DL));
+    };
+    SDValue Dot = DAG.getNode(Opc, DL, MVT::i32, Part(X), Part(Y));
+    Res = Res ? DAG.getNode(ISD::ADD, DL, MVT::i32, Res, Dot) : Dot;
+  }
+  return Res;
+}
+
+// The lanes of \p V as lanes of a source vector: an extract_subvector of a
+// shuffle of one vector, a build_vector of its constant-index lanes, an
+// extract_subvector or a shuffle of it, or V itself.
+static std::pair<SDValue, SmallVector<int, 4>> getGPRSIMDDotpLanes(SDValue V) {
+  unsigned N = V.getValueType().getVectorNumElements();
+  SmallVector<int, 4> Lanes;
+  auto fromShuffle = [&](SDValue S, unsigned Idx) -> SDValue {
+    auto *SVN = cast<ShuffleVectorSDNode>(S);
+    unsigned SrcN = S.getValueType().getVectorNumElements();
+    for (unsigned I = 0; I < N; ++I) {
+      int M = SVN->getMaskElt(Idx + I);
+      if (M < 0 || (unsigned)M >= SrcN)
+        return SDValue();
+      Lanes.push_back(M);
+    }
+    return S.getOperand(0);
+  };
+  if (V.getOpcode() == ISD::EXTRACT_SUBVECTOR &&
+      isa<ConstantSDNode>(V.getOperand(1))) {
+    SDValue Src = V.getOperand(0);
+    unsigned Idx = V.getConstantOperandVal(1);
+    if (Src.getOpcode() == ISD::VECTOR_SHUFFLE)
+      if (SDValue W = fromShuffle(Src, Idx))
+        return {W, Lanes};
+    Lanes.clear();
+    for (unsigned I = 0; I < N; ++I)
+      Lanes.push_back(Idx + I);
+    return {Src, Lanes};
+  }
+  if (V.getOpcode() == ISD::VECTOR_SHUFFLE)
+    if (SDValue W = fromShuffle(V, 0))
+      return {W, Lanes};
+  Lanes.clear();
+  if (V.getOpcode() == ISD::BUILD_VECTOR) {
+    SDValue W;
+    for (SDValue E : V->op_values()) {
+      if (E.getOpcode() != ISD::EXTRACT_VECTOR_ELT ||
+          !isa<ConstantSDNode>(E.getOperand(1)) ||
+          (W && E.getOperand(0) != W) ||
+          E.getOperand(0).getValueType().getVectorElementType() !=
+              V.getValueType().getVectorElementType())
+        break;
+      W = E.getOperand(0);
+      Lanes.push_back(E.getConstantOperandVal(1));
+    }
+    if (Lanes.size() == N)
+      return {W, Lanes};
+    Lanes.clear();
+  }
+  for (unsigned I = 0; I < N; ++I)
+    Lanes.push_back(I);
+  return {V, Lanes};
+}
+
+// A sum of GPR dot products (combineGPRSIMDDotp) of lanes picked from two
+// wider vectors, as the loop vectorizer forms for a loop over interleaved
+// lanes (e.g. a[k] * b[k] + a[k+1] * b[k+1]: the even and the odd lanes):
+// when the dot products of a group take the same lanes of X and of Y, and
+// together each lane of X once, their sum is the sum of the dot products of
+// the GPRs of X and Y, without the shuffles. Replaced in the sum (an ADD
+// tree of single-use nodes), each dot product of the group becomes the dot
+// product of one GPR of X and Y.
+static SDValue combineGPRSIMDDotpSum(SDNode *N, SelectionDAG &DAG,
+                                     const RISCVSubtarget &Subtarget) {
+  if (!(Subtarget.hasPULPExtV2() || Subtarget.hasVendorXCVsimd()) ||
+      Subtarget.is64Bit() || N->getValueType(0) != MVT::i32)
+    return SDValue();
+  auto isDot = [](SDValue V) {
+    return V.getOpcode() == RISCVISD::DOTSP ||
+           V.getOpcode() == RISCVISD::DOTUP ||
+           V.getOpcode() == RISCVISD::DOTUSP;
+  };
+  // The dot products in the sum, through single-use ADDs, from its root:
+  // the ADD of N visited first may not have all of them yet.
+  SDNode *Root = N;
+  while (Root->hasOneUse() && Root->user_begin()->getOpcode() == ISD::ADD &&
+         Root->user_begin()->getValueType(0) == MVT::i32)
+    Root = *Root->user_begin();
+  // The leaves: the dot products, and the products of a lane of the same
+  // index of two vectors, extended (a one-lane dot product).
+  struct Leaf {
+    SDValue V;
+    unsigned Opc;
+    SDValue X, Y;            // the lanes of X and Y, or no group
+    SmallVector<int, 4> L;
+  };
+  // (mul (ext (extract X, I)), (ext (extract Y, I))), or
+  // (extract (mul (ext X), (ext Y)), I)
+  auto getLaneProduct = [](SDValue V, Leaf &LF) {
+    int Lane = -1;
+    bool VecMul = false;
+    if (V.getOpcode() == ISD::EXTRACT_VECTOR_ELT &&
+        isa<ConstantSDNode>(V.getOperand(1)) &&
+        V.getOperand(0).getOpcode() == ISD::MUL) {
+      Lane = V.getConstantOperandVal(1);
+      V = V.getOperand(0);
+      VecMul = true;
+    } else if (V.getOpcode() != ISD::MUL) {
+      return false;
+    }
+    SDValue Ext[2], Src[2];
+    for (unsigned K = 0; K < 2; ++K) {
+      Ext[K] = V.getOperand(K);
+      if (Ext[K].getOpcode() != ISD::SIGN_EXTEND &&
+          Ext[K].getOpcode() != ISD::ZERO_EXTEND)
+        return false;
+      SDValue E = Ext[K].getOperand(0);
+      if (VecMul) {
+        Src[K] = E;
+      } else {
+        if (E.getOpcode() != ISD::EXTRACT_VECTOR_ELT ||
+            !isa<ConstantSDNode>(E.getOperand(1)) ||
+            (Lane >= 0 && Lane != (int)E.getConstantOperandVal(1)))
+          return false;
+        Src[K] = E.getOperand(0);
+        Lane = E.getConstantOperandVal(1);
+        if (E.getValueType() != Src[K].getValueType().getScalarType())
+          return false;
+      }
+      EVT VT = Src[K].getValueType();
+      if (!VT.isFixedLengthVector())
+        return false;
+      EVT EltVT = VT.getVectorElementType();
+      if ((EltVT != MVT::i16 && EltVT != MVT::i8) || (VT.getSizeInBits() % 32))
+        return false;
+    }
+    if (Src[0].getValueType() != Src[1].getValueType())
+      return false;
+    bool U0 = Ext[0].getOpcode() == ISD::ZERO_EXTEND;
+    bool U1 = Ext[1].getOpcode() == ISD::ZERO_EXTEND;
+    if (!U0 && U1) { // DOTUSP: the unsigned operand first
+      std::swap(Src[0], Src[1]);
+      std::swap(U0, U1);
+    }
+    LF.Opc = U0 ? (U1 ? RISCVISD::DOTUP : RISCVISD::DOTUSP) : RISCVISD::DOTSP;
+    LF.X = Src[0];
+    LF.Y = Src[1];
+    LF.L = {Lane};
+    return true;
+  };
+  SmallVector<Leaf, 8> Leaves;
+  SmallVector<SDValue, 8> Work = {Root->getOperand(0), Root->getOperand(1)};
+  bool HasDot = false;
+  while (!Work.empty() && Leaves.size() < 16) {
+    SDValue V = Work.pop_back_val();
+    if (!V.hasOneUse())
+      continue;
+    Leaf LF;
+    LF.V = V;
+    if (isDot(V)) {
+      HasDot = true;
+      LF.Opc = V.getOpcode();
+      auto [X, LX] = getGPRSIMDDotpLanes(V.getOperand(0));
+      auto [Y, LY] = getGPRSIMDDotpLanes(V.getOperand(1));
+      if (LX == LY && X.getValueType() == Y.getValueType()) {
+        LF.X = X;
+        LF.Y = Y;
+        LF.L = LX;
+      }
+      Leaves.push_back(LF);
+    } else if (getLaneProduct(V, LF)) {
+      Leaves.push_back(LF);
+    } else if (V.getOpcode() == ISD::ADD && V.getValueType() == MVT::i32) {
+      Work.push_back(V.getOperand(0));
+      Work.push_back(V.getOperand(1));
+    }
+  }
+  if (Leaves.empty())
+    return SDValue();
+
+  SDLoc DL(N);
+  // The group of leaf I: the leaves of the same operation of lanes of X and
+  // Y. When it takes each lane of X once, it is the sum of the dot products
+  // of the GPRs of X and Y: the first leaves become them, the others 0.
+  // Done when each leaf is the dot product of a GPR of X and Y already.
+  auto regroup = [&](unsigned I) {
+    SDValue X = Leaves[I].X, Y = Leaves[I].Y;
+    EVT VT = X.getValueType();
+    unsigned NumElts = VT.getVectorNumElements();
+    unsigned Lanes = 32 / VT.getScalarSizeInBits();
+    MVT PartVT = MVT::getVectorVT(VT.getVectorElementType().getSimpleVT(),
+                                  Lanes);
+    if (NumElts % Lanes)
+      return false;
+    SmallVector<unsigned, 4> Group;
+    SmallVector<bool, 16> Seen(NumElts, false);
+    bool InPlace = true;
+    for (unsigned J = I; J < Leaves.size(); ++J) {
+      if (Leaves[J].X != X || Leaves[J].Y != Y ||
+          Leaves[J].Opc != Leaves[I].Opc)
+        continue;
+      ArrayRef<int> L = Leaves[J].L;
+      for (unsigned K = 0; K < L.size(); ++K) {
+        if (Seen[L[K]])
+          return false;
+        Seen[L[K]] = true;
+        InPlace &= L[K] == int(L[0] + K) && L[0] % Lanes == 0;
+      }
+      InPlace &= isDot(Leaves[J].V);
+      Group.push_back(J);
+    }
+    if (InPlace || !all_of(Seen, [](bool B) { return B; }))
+      return false;
+    unsigned NumDots = NumElts / Lanes;
+    for (unsigned K = 0; K < Group.size(); ++K) {
+      SDValue New;
+      if (K < NumDots) {
+        auto Part = [&](SDValue V) {
+          if (NumElts == Lanes)
+            return V;
+          return DAG.getNode(ISD::EXTRACT_SUBVECTOR, DL, PartVT, V,
+                             DAG.getVectorIdxConstant(K * Lanes, DL));
+        };
+        New = DAG.getNode(Leaves[I].Opc, DL, MVT::i32, Part(X), Part(Y));
+      } else {
+        New = DAG.getConstant(0, DL, MVT::i32);
+      }
+      DAG.ReplaceAllUsesOfValueWith(Leaves[Group[K]].V, New);
+    }
+    for (unsigned J : Group)
+      Leaves[J].X = SDValue();
+    return true;
+  };
+  bool Changed = false;
+  for (unsigned I = 0; I < Leaves.size(); ++I)
+    if (Leaves[I].X)
+      Changed |= regroup(I);
+  if (Changed)
+    return SDValue(N, 0);
+  if (!HasDot)
+    return SDValue();
+
+  // (add X, (add D, Z)), D a dot product, X not: (add (add X, Z), D), a
+  // chain of accumulated dot products (pv.sdotsp / cv.sdotsp) instead of a
+  // dot product, an accumulated one and an add.
+  for (unsigned I = 0; I < 2; ++I) {
+    SDValue X = N->getOperand(I), Y = N->getOperand(1 - I);
+    if (isDot(X) || Y.getOpcode() != ISD::ADD || !Y.hasOneUse())
+      continue;
+    for (unsigned J = 0; J < 2; ++J) {
+      SDValue D = Y.getOperand(J), Z = Y.getOperand(1 - J);
+      if (!isDot(D))
+        continue;
+      return DAG.getNode(ISD::ADD, DL, MVT::i32,
+                         DAG.getNode(ISD::ADD, DL, MVT::i32, X, Z), D);
+    }
+  }
+  return SDValue();
+}
+
 static SDValue performVECREDUCECombine(SDNode *N, SelectionDAG &DAG,
                                        const RISCVSubtarget &Subtarget,
                                        const RISCVTargetLowering &TLI) {
@@ -23270,6 +23604,8 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
       return V;
     if (SDValue V = combineVdot4aAccum(N, DAG, Subtarget))
       return V;
+    if (SDValue V = combineGPRSIMDDotpSum(N, DAG, Subtarget))
+      return V;
     return performADDCombine(N, DCI, Subtarget);
   }
   case ISD::SUB: {
@@ -24238,6 +24574,8 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
     return SDValue();
   }
   case ISD::VECREDUCE_ADD:
+    if (SDValue V = combineGPRSIMDDotp(N, DAG, Subtarget))
+      return V;
     if (SDValue V = performVECREDUCECombine(N, DAG, Subtarget, *this))
       return V;
     [[fallthrough]];
