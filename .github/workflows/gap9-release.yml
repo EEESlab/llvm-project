@@ -3,7 +3,9 @@
 # Runs only from the Actions tab ("Run workflow") or `gh workflow run`, never
 # on pull requests or pushes. It builds clang + lld for RISC-V, runs the GAP9
 # lit tests (gap9/ci/lit-paths.txt; known failures in known-failures.txt),
-# packages the toolchain and, if the tests passed and "release" is set,
+# builds the runtime libraries with that clang (gap9/ci/runtimes.sh: newlib,
+# compiler-rt builtins, libc++; no GCC), packages the toolchain and, if the
+# tests passed and "release" is set,
 # publishes the GitHub release gap9-llvm-<version>-<commit12> with two assets
 # and a description (gap9/ci/release-notes.sh: the commands to install, update
 # and use it, and the commits since the previous release):
@@ -41,10 +43,6 @@ on:
         description: Ref the change list starts from (empty = the previous gap9-llvm release; e.g. xcv_extended for the first one)
         required: false
         default: ''
-      sysroot_tag:
-        description: Release holding gap9-sysroot-*.tar.xz (the bundled C library, see gap9/ci/README.md)
-        required: false
-        default: gap9-sysroot
 
 permissions:
   contents: read
@@ -126,24 +124,12 @@ jobs:
       - name: Test
         run: gap9/ci/test.sh "$BUILD_DIR" "$DIST_DIR/test"
 
-      - name: Fetch the sysroot
-        # newlib libc/libm, libgcc and libstdc++ of GAP9 GCC, made once with
-        # gap9/ci/sysroot.sh and uploaded to the release named by sysroot_tag
-        # (see gap9/ci/README.md).
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SYSROOT_TAG: ${{ inputs.sysroot_tag }}
+      - name: Build the runtimes
+        # newlib libc/libm, compiler-rt builtins and libc++, built with the
+        # clang above: no GCC (riscv-newlib is fetched at a pinned commit).
         run: |
-          api=https://api.github.com/repos/$GITHUB_REPOSITORY
-          url=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$api/releases/tags/$SYSROOT_TAG" | python3 -c '
-          import json, sys
-          a = [x for x in json.load(sys.stdin)["assets"] if x["name"].startswith("gap9-sysroot-") and x["name"].endswith(".tar.xz")]
-          a.sort(key=lambda x: x["updated_at"])
-          print(a[-1]["url"] if a else "")') || url=
-          [ -n "$url" ] || { echo "no gap9-sysroot-*.tar.xz in the release $SYSROOT_TAG of $GITHUB_REPOSITORY (see gap9/ci/README.md)"; exit 1; }
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' \
-            -o "$GITHUB_WORKSPACE/gap9-sysroot.tar.xz" "$url"
-          echo "SYSROOT=$GITHUB_WORKSPACE/gap9-sysroot.tar.xz" >> "$GITHUB_ENV"
+          gap9/ci/runtimes.sh "$BUILD_DIR" "$GITHUB_WORKSPACE/runtimes"
+          echo "RUNTIMES=$GITHUB_WORKSPACE/runtimes" >> "$GITHUB_ENV"
 
       - name: Package
         run: |

@@ -59,7 +59,7 @@ else
 fi
 
 cat <<EOF
-GAP9 LLVM **$VERSION**: clang, ld.lld and the \`llvm-*\` binutils for GAP9 and el1, with a bundled C library (newlib, libgcc, libstdc++). Built and tested by CI from [\`${SHA:0:12}\`](https://github.com/$REPO/commit/$SHA).
+GAP9 LLVM **$VERSION**: clang, ld.lld and the \`llvm-*\` binutils for GAP9 and el1, with the runtime libraries built with it (newlib, compiler-rt, libc++: no GCC needed). Built and tested by CI from [\`${SHA:0:12}\`](https://github.com/$REPO/commit/$SHA).
 
 ## Install
 
