@@ -2899,6 +2899,11 @@ bool RISCVTargetLowering::isLegalAddressingMode(const DataLayout &DL,
   return true;
 }
 
+bool RISCVTargetLowering::isFAbsFree(EVT VT) const {
+  return (VT == MVT::v2f16 && Subtarget.hasPULPV2F16()) ||
+         (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16());
+}
+
 bool RISCVTargetLowering::isLegalICmpImmediate(int64_t Imm) const {
   return isInt<12>(Imm);
 }
@@ -12764,6 +12769,13 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
         DAG.getNode(ISD::AND, DL, MVT::i32, R1, C(0xffff0000))));
   }
   case Intrinsic::riscv_pulp_f16altsqrt:
+    // Xpulpf16alt: fsqrt.ah on the bfloat16 itself, as GAP9 GCC. It rounds
+    // once to nearest-even, as the f32 form below.
+    if (Subtarget.hasVendorXpulpf16alt())
+      return Ret(DAG.getNode(
+          RISCVISD::FMV_X_ANYEXTH, DL, MVT::i32,
+          DAG.getNode(ISD::FSQRT, DL, MVT::bf16,
+                      DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::bf16, Arg(1)))));
     return Ret(RoundToBf16(
         DAG.getNode(ISD::FSQRT, DL, MVT::f32, Bf16Lane(Arg(1), 0))));
   case Intrinsic::riscv_pulp_v2hftov2ohf: {
@@ -12827,6 +12839,12 @@ SDValue RISCVTargetLowering::LowerINTRINSIC_WO_CHAIN(SDValue Op,
   case Intrinsic::riscv_pulp_f16altmin2:
   case Intrinsic::riscv_pulp_v2hftov2ohf:
   case Intrinsic::riscv_pulp_v2ohftov2hf:
+    // Xpulpfvec with both formats: vfcvt.ah.h / vfcvt.h.ah, selected in
+    // RISCVInstrInfoXpulpfloat.td.
+    if ((IntNo == Intrinsic::riscv_pulp_v2hftov2ohf ||
+         IntNo == Intrinsic::riscv_pulp_v2ohftov2hf) &&
+        Subtarget.hasPULPV2F16() && Subtarget.hasPULPV2BF16())
+      return Op;
     return lowerPULPFP16Intrinsic(Op.getNode(), DAG);
   case Intrinsic::riscv_tuple_insert: {
     SDValue Vec = Op.getOperand(1);
@@ -12911,13 +12929,21 @@ SDValue RISCVTargetLowering::LowerINTRINSIC_WO_CHAIN(SDValue Op,
     return DAG.getNode(ISD::FSQRT, DL, Op.getValueType(), Op.getOperand(1));
   // fcvt.w.s with a fixed rounding mode; saturates like the instruction
   // (NaN gives INT_MAX), which fp_to_sint of round/floor/ceil does not.
+  // rinthf2/rdownhf2/ruphf2: the same with fcvt.w.h (Zhinx), as GAP9 GCC.
   case Intrinsic::riscv_pulp_rintsf2:
   case Intrinsic::riscv_pulp_rdownsf2:
-  case Intrinsic::riscv_pulp_rupsf2: {
+  case Intrinsic::riscv_pulp_rupsf2:
+  case Intrinsic::riscv_pulp_rinthf2:
+  case Intrinsic::riscv_pulp_rdownhf2:
+  case Intrinsic::riscv_pulp_ruphf2: {
     RISCVFPRndMode::RoundingMode RM =
-        IntNo == Intrinsic::riscv_pulp_rintsf2    ? RISCVFPRndMode::RMM
-        : IntNo == Intrinsic::riscv_pulp_rdownsf2 ? RISCVFPRndMode::RDN
-                                                  : RISCVFPRndMode::RUP;
+        (IntNo == Intrinsic::riscv_pulp_rintsf2 ||
+         IntNo == Intrinsic::riscv_pulp_rinthf2)
+            ? RISCVFPRndMode::RMM
+        : (IntNo == Intrinsic::riscv_pulp_rdownsf2 ||
+           IntNo == Intrinsic::riscv_pulp_rdownhf2)
+            ? RISCVFPRndMode::RDN
+            : RISCVFPRndMode::RUP;
     return DAG.getNode(RISCVISD::FCVT_X, DL, XLenVT, Op.getOperand(1),
                        DAG.getTargetConstant(RM, DL, XLenVT));
   }

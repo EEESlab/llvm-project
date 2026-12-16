@@ -422,4 +422,25 @@ let TargetPrefix = "riscv" in {
   defm f16altmin2 : PulpBinary32;
   defm v2hftov2ohf : PulpUnary32;
   defm v2ohftov2hf : PulpUnary32;
+  // Scalar half to int32 with a fixed rounding mode (rmm, rdn, rup),
+  // saturating like fcvt.w.h; lowered like rintsf2. The bfloat16 forms
+  // (rintohf2, ...) are fpext to float and rintsf2, in clang, as GAP9 GCC
+  // (the .ah conversions have no rounding-mode field).
+  defm rinthf2 : PulpIntrinsic<[llvm_i32_ty], [llvm_half_ty],
+                               [IntrNoMem, IntrSpeculatable]>;
+  defm rdownhf2 : PulpIntrinsic<[llvm_i32_ty], [llvm_half_ty],
+                                [IntrNoMem, IntrSpeculatable]>;
+  defm ruphf2 : PulpIntrinsic<[llvm_i32_ty], [llvm_half_ty],
+                              [IntrNoMem, IntrSpeculatable]>;
+  // Packed half / bfloat16 <-> packed short, one vfcvt each (the pairs are
+  // their 32 bits). The to-int forms round with frm and saturate, which no
+  // generic operation does; selected in RISCVInstrInfoXpulpfloat.td.
+  defm v2hftov2hi : PulpUnary32;
+  defm v2hftov2hi_u : PulpUnary32;
+  defm v2hitov2hf : PulpUnary32;
+  defm v2hitov2hf_u : PulpUnary32;
+  defm v2ohftov2hi : PulpUnary32;
+  defm v2ohftov2hi_u : PulpUnary32;
+  defm v2hitov2ohf : PulpUnary32;
+  defm v2hitov2ohf_u : PulpUnary32;
 }
