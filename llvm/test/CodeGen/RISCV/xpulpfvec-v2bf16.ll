@@ -314,8 +314,6 @@ define void @loop(ptr noalias %d, ptr noalias %s, i32 %n) {
 ; CHECK-NEXT:    add a2, a2, a0
 ; CHECK-NEXT:    sub a3, a2, a0
 ; CHECK-NEXT:    srli a3, a3, 2
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.5: # %body.preheader
 ; CHECK-NEXT:    lp.setup x0, a3, .LBB29_4
 ; CHECK-NEXT:  .LBB29_2: # Block address taken
 ; CHECK-NEXT:    # %body

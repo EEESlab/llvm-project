@@ -64,8 +64,6 @@ define void @axpy(ptr noalias %y, ptr noalias %x, bfloat %a, i32 %n) nounwind {
 ; CHECK-NEXT:    sub a4, a3, a0
 ; CHECK-NEXT:    srli a5, a4, 1
 ; CHECK-NEXT:    mv a4, a0
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.5: # %loop.preheader
 ; CHECK-NEXT:    lp.setup x0, a5, .LBB4_4
 ; CHECK-NEXT:  .LBB4_2: # Block address taken
 ; CHECK-NEXT:    # %loop
@@ -109,8 +107,6 @@ define bfloat @sum(ptr %x, i32 %n) nounwind {
 ; CHECK-NEXT:    sub a1, a2, a0
 ; CHECK-NEXT:    srli a3, a1, 1
 ; CHECK-NEXT:    li a1, 0
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.6: # %loop.preheader
 ; CHECK-NEXT:    lp.setup x0, a3, .LBB5_5
 ; CHECK-NEXT:  .LBB5_2: # Block address taken
 ; CHECK-NEXT:    # %loop
@@ -154,8 +150,6 @@ define void @copy(ptr noalias %d, ptr noalias %s, i32 %n) nounwind {
 ; CHECK-NEXT:    add a2, a2, a0
 ; CHECK-NEXT:    sub a3, a2, a0
 ; CHECK-NEXT:    srli a3, a3, 1
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.5: # %loop.preheader
 ; CHECK-NEXT:    lp.setup x0, a3, .LBB6_4
 ; CHECK-NEXT:  .LBB6_2: # Block address taken
 ; CHECK-NEXT:    # %loop
