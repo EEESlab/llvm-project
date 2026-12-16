@@ -23,6 +23,8 @@ define half @dot(ptr nocapture noundef readonly %a, ptr nocapture noundef readon
 ; ZHINX-NEXT:    sub a2, a3, a1
 ; ZHINX-NEXT:    srli a4, a2, 1
 ; ZHINX-NEXT:    li a2, 0
+; ZHINX-NEXT:    .p2align 2
+; ZHINX-NEXT:  # %bb.6: # %loop.preheader
 ; ZHINX-NEXT:    lp.setup x0, a4, .LBB0_5
 ; ZHINX-NEXT:  .LBB0_2: # Block address taken
 ; ZHINX-NEXT:    # %loop
@@ -51,6 +53,8 @@ define half @dot(ptr nocapture noundef readonly %a, ptr nocapture noundef readon
 ; GAP9-NEXT:    sub a2, a3, a1
 ; GAP9-NEXT:    srli a4, a2, 1
 ; GAP9-NEXT:    li a2, 0
+; GAP9-NEXT:    .p2align 2
+; GAP9-NEXT:  # %bb.6: # %loop.preheader
 ; GAP9-NEXT:    lp.setup x0, a4, .LBB0_5
 ; GAP9-NEXT:  .LBB0_2: # Block address taken
 ; GAP9-NEXT:    # %loop
@@ -79,6 +83,8 @@ define half @dot(ptr nocapture noundef readonly %a, ptr nocapture noundef readon
 ; ZFH-NEXT:    fmv.h.x fa0, zero
 ; ZFH-NEXT:    sub a3, a2, a1
 ; ZFH-NEXT:    srli a3, a3, 1
+; ZFH-NEXT:    .p2align 2
+; ZFH-NEXT:  # %bb.6: # %loop.preheader
 ; ZFH-NEXT:    lp.setup x0, a3, .LBB0_5
 ; ZFH-NEXT:  .LBB0_2: # Block address taken
 ; ZFH-NEXT:    # %loop
@@ -206,6 +212,8 @@ define void @twice(ptr noalias nocapture noundef writeonly %o, ptr noalias nocap
 ; ZHINX-NEXT:    add a2, a0, a2
 ; ZHINX-NEXT:    sub a3, a2, a0
 ; ZHINX-NEXT:    srli a3, a3, 1
+; ZHINX-NEXT:    .p2align 2
+; ZHINX-NEXT:  # %bb.5: # %loop.preheader
 ; ZHINX-NEXT:    lp.setup x0, a3, .LBB2_4
 ; ZHINX-NEXT:  .LBB2_2: # Block address taken
 ; ZHINX-NEXT:    # %loop
@@ -229,6 +237,8 @@ define void @twice(ptr noalias nocapture noundef writeonly %o, ptr noalias nocap
 ; GAP9-NEXT:    add a2, a2, a0
 ; GAP9-NEXT:    sub a3, a2, a0
 ; GAP9-NEXT:    srli a3, a3, 1
+; GAP9-NEXT:    .p2align 2
+; GAP9-NEXT:  # %bb.5: # %loop.preheader
 ; GAP9-NEXT:    lp.setup x0, a3, .LBB2_4
 ; GAP9-NEXT:  .LBB2_2: # Block address taken
 ; GAP9-NEXT:    # %loop
@@ -252,6 +262,8 @@ define void @twice(ptr noalias nocapture noundef writeonly %o, ptr noalias nocap
 ; ZFH-NEXT:    add a2, a0, a2
 ; ZFH-NEXT:    sub a3, a2, a0
 ; ZFH-NEXT:    srli a3, a3, 1
+; ZFH-NEXT:    .p2align 2
+; ZFH-NEXT:  # %bb.5: # %loop.preheader
 ; ZFH-NEXT:    lp.setup x0, a3, .LBB2_4
 ; ZFH-NEXT:  .LBB2_2: # Block address taken
 ; ZFH-NEXT:    # %loop
@@ -296,6 +308,8 @@ define float @sum_ext(ptr nocapture noundef readonly %a, i32 noundef %n) {
 ; ZHINX-NEXT:    sub a1, a2, a0
 ; ZHINX-NEXT:    srli a3, a1, 1
 ; ZHINX-NEXT:    li a1, 0
+; ZHINX-NEXT:    .p2align 2
+; ZHINX-NEXT:  # %bb.6: # %loop.preheader
 ; ZHINX-NEXT:    lp.setup x0, a3, .LBB3_5
 ; ZHINX-NEXT:  .LBB3_2: # Block address taken
 ; ZHINX-NEXT:    # %loop
@@ -323,6 +337,8 @@ define float @sum_ext(ptr nocapture noundef readonly %a, i32 noundef %n) {
 ; GAP9-NEXT:    sub a1, a2, a0
 ; GAP9-NEXT:    srli a3, a1, 1
 ; GAP9-NEXT:    li a1, 0
+; GAP9-NEXT:    .p2align 2
+; GAP9-NEXT:  # %bb.6: # %loop.preheader
 ; GAP9-NEXT:    lp.setup x0, a3, .LBB3_5
 ; GAP9-NEXT:  .LBB3_2: # Block address taken
 ; GAP9-NEXT:    # %loop
@@ -350,6 +366,8 @@ define float @sum_ext(ptr nocapture noundef readonly %a, i32 noundef %n) {
 ; ZFH-NEXT:    fmv.w.x fa0, zero
 ; ZFH-NEXT:    sub a2, a1, a0
 ; ZFH-NEXT:    srli a2, a2, 1
+; ZFH-NEXT:    .p2align 2
+; ZFH-NEXT:  # %bb.6: # %loop.preheader
 ; ZFH-NEXT:    lp.setup x0, a2, .LBB3_5
 ; ZFH-NEXT:  .LBB3_2: # Block address taken
 ; ZFH-NEXT:    # %loop

@@ -26,6 +26,8 @@ define void @latch_above_header(i32 %0, i1 %cmp55898.not, i1 %exitcond.not) {
 ; CHECK-NEXT:  .LBB0_4: # %for.body56.preheader
 ; CHECK-NEXT:    li a3, 0
 ; CHECK-NEXT:    andi a2, a2, 1
+; CHECK-NEXT:    .p2align 2
+; CHECK-NEXT:  # %bb.9: # %for.body56.preheader
 ; CHECK-NEXT:    lp.setup x0, a0, .LBB0_8
 ; CHECK-NEXT:  .LBB0_6: # %for.body56
 ; CHECK-NEXT:    # =>This Loop Header: Depth=1
@@ -76,6 +78,8 @@ define i32 @empty_latch(ptr %invariant.gep, i1 %tobool154.not) {
 ; CHECK-NEXT:    sub a3, a2, a0
 ; CHECK-NEXT:    srli a3, a3, 2
 ; CHECK-NEXT:    andi a1, a1, 1
+; CHECK-NEXT:    .p2align 2
+; CHECK-NEXT:  # %bb.5: # %entry
 ; CHECK-NEXT:    lp.setup x0, a3, .LBB1_4
 ; CHECK-NEXT:  .LBB1_1: # %for.body133
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
