@@ -329,6 +329,8 @@ def pulp_v2ohftov2hf : PULPBuiltin<"_Vector<2, _Float16>(_Vector<2, __bf16>)", "
 
 //===----------------------------------------------------------------------===//
 // GAP9 packed half <-> packed short conversions (task 20/F049, backlog B149).
+// Each maps to a ClangBuiltin intrinsic (IntrinsicsRISCVXpulp.td) selected as
+// that vfcvt.
 // Prototypes are GAP9 GCC 7.1.1's exactly (from its diagnostics): all four
 // use the signed vectors, also the _u forms (v2s = 2 x short, v2h = 2 x
 // _Float16, lane 0 in bits 15:0). GCC emits one instruction for each:
@@ -337,12 +339,36 @@ def pulp_v2ohftov2hf : PULPBuiltin<"_Vector<2, _Float16>(_Vector<2, __bf16>)", "
 //    [0, 65535], NaN gives 32767 / 65535
 //  - v2hitov2hf / v2hitov2hf_u: vfcvt.h.x / vfcvt.h.xu, per lane, the 16-bit
 //    lane read as signed / unsigned, rounding with frm
-// Lowered in CGBuiltin.cpp (EmitRISCVBuiltinExpr) through generic IR
-// (llvm.rint + llvm.fpto[su]i.sat + a NaN select, [su]itofp).
 //===----------------------------------------------------------------------===//
 let Attributes = [NoThrow, Const] in {
 def pulp_v2hftov2hi : PULPBuiltin<"_Vector<2, short>(_Vector<2, _Float16>)", "xpulpfvec,zhinx">;
 def pulp_v2hftov2hi_u : PULPBuiltin<"_Vector<2, short>(_Vector<2, _Float16>)", "xpulpfvec,zhinx">;
 def pulp_v2hitov2hf : PULPBuiltin<"_Vector<2, _Float16>(_Vector<2, short>)", "xpulpfvec,zhinx">;
 def pulp_v2hitov2hf_u : PULPBuiltin<"_Vector<2, _Float16>(_Vector<2, short>)", "xpulpfvec,zhinx">;
+// The same for packed bfloat16 (v2ah): vfcvt.x.ah, vfcvt.xu.ah, vfcvt.ah.x,
+// vfcvt.ah.xu (the .ah forms round to nearest-even).
+def pulp_v2ohftov2hi : PULPBuiltin<"_Vector<2, short>(_Vector<2, __bf16>)", "xpulpfvec,xpulpf16alt">;
+def pulp_v2ohftov2hi_u : PULPBuiltin<"_Vector<2, short>(_Vector<2, __bf16>)", "xpulpfvec,xpulpf16alt">;
+def pulp_v2hitov2ohf : PULPBuiltin<"_Vector<2, __bf16>(_Vector<2, short>)", "xpulpfvec,xpulpf16alt">;
+def pulp_v2hitov2ohf_u : PULPBuiltin<"_Vector<2, __bf16>(_Vector<2, short>)", "xpulpfvec,xpulpf16alt">;
+} // Attributes = [NoThrow, Const]
+
+//===----------------------------------------------------------------------===//
+// GAP9 half-precision rounding to int and lane 0 of a pair. Prototypes are
+// GAP9 GCC 7.1.1's (from its diagnostics). GCC emits:
+//  - rinthf2/rdownhf2/ruphf2: fcvt.w.h with rmm/rdn/rup (saturating)
+//  - rintohf2/rdownohf2/rupohf2: fcvt.s.ah, then fcvt.w.s with rmm/rdn/rup
+//    (the .ah conversions have no rounding-mode field; the extension is
+//    exact)
+//  - truncf16/truncf16a: lane 0 (bits 15:0) of the pair, no instruction
+//===----------------------------------------------------------------------===//
+let Attributes = [NoThrow, Const] in {
+def pulp_rinthf2 : PULPBuiltin<"int(_Float16)", "xpulpv,(zhinx|zfh)">;
+def pulp_rdownhf2 : PULPBuiltin<"int(_Float16)", "xpulpv,(zhinx|zfh)">;
+def pulp_ruphf2 : PULPBuiltin<"int(_Float16)", "xpulpv,(zhinx|zfh)">;
+def pulp_rintohf2 : PULPBuiltin<"int(__bf16)", "xpulpv,xpulpf16alt">;
+def pulp_rdownohf2 : PULPBuiltin<"int(__bf16)", "xpulpv,xpulpf16alt">;
+def pulp_rupohf2 : PULPBuiltin<"int(__bf16)", "xpulpv,xpulpf16alt">;
+def pulp_truncf16 : PULPBuiltin<"_Float16(_Vector<2, _Float16>)", "xpulpfvec,zhinx">;
+def pulp_truncf16a : PULPBuiltin<"__bf16(_Vector<2, __bf16>)", "xpulpfvec,xpulpf16alt">;
 } // Attributes = [NoThrow, Const]

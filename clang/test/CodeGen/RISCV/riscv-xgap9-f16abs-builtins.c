@@ -8,12 +8,9 @@
 // RUN:     -DNOALT -emit-llvm -o - -verify %s
 
 // Guards 20/F041: the GAP9 half-precision absolute values clear the sign bit
-// of each 16-bit lane and nothing else. f16abs is llvm.fabs.f16 (fabs.h);
-// f16abs2 is an AND with 0x7fff7fff; the bfloat16 forms f16altabs and
-// f16altabs2 use p.bclr (llvm.riscv.pulp.bclr) so that even after -O2
-// InstCombine there is no llvm.fabs.bf16, which LLVM 20 lowers through float
-// and the libcall __truncsfbf2 (quiets signalling NaNs, missing from GAP9's
-// libgcc).
+// of each 16-bit lane and nothing else. All four are llvm.fabs (f16, v2f16,
+// bf16, v2bf16), selected as GAP9 GCC's fabs.h, vfabs.h, fabs.ah and
+// vfabs.ah (fsgnjx with rs1 = rs2).
 
 typedef _Float16 v2h __attribute__((vector_size(4)));
 typedef __bf16 v2ah __attribute__((vector_size(4)));
@@ -41,22 +38,14 @@ _Float16 test_f16abs(_Float16 a) { return __builtin_pulp_f16abs(a); }
 // O0-LABEL: define dso_local bfloat @test_f16altabs(
 // O0-SAME: bfloat noundef [[A:%.*]]) #[[ATTR0]] {
 // O0-NEXT:  [[ENTRY:.*:]]
-// O0-NEXT:    [[TMP0:%.*]] = bitcast bfloat [[A]] to i16
-// O0-NEXT:    [[TMP1:%.*]] = zext i16 [[TMP0]] to i32
-// O0-NEXT:    [[TMP2:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 -32769)
-// O0-NEXT:    [[TMP3:%.*]] = trunc i32 [[TMP2]] to i16
-// O0-NEXT:    [[TMP4:%.*]] = bitcast i16 [[TMP3]] to bfloat
-// O0-NEXT:    ret bfloat [[TMP4]]
+// O0-NEXT:    [[TMP0:%.*]] = call bfloat @llvm.fabs.bf16(bfloat [[A]])
+// O0-NEXT:    ret bfloat [[TMP0]]
 //
-// O2-LABEL: define dso_local bfloat @test_f16altabs(
-// O2-SAME: bfloat noundef [[A:%.*]]) local_unnamed_addr #[[ATTR2:[0-9]+]] {
+// O2-LABEL: define dso_local noundef bfloat @test_f16altabs(
+// O2-SAME: bfloat noundef [[A:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // O2-NEXT:  [[ENTRY:.*:]]
-// O2-NEXT:    [[TMP0:%.*]] = bitcast bfloat [[A]] to i16
-// O2-NEXT:    [[TMP1:%.*]] = zext i16 [[TMP0]] to i32
-// O2-NEXT:    [[TMP2:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 -32769)
-// O2-NEXT:    [[TMP3:%.*]] = trunc i32 [[TMP2]] to i16
-// O2-NEXT:    [[TMP4:%.*]] = bitcast i16 [[TMP3]] to bfloat
-// O2-NEXT:    ret bfloat [[TMP4]]
+// O2-NEXT:    [[TMP0:%.*]] = tail call bfloat @llvm.fabs.bf16(bfloat [[A]])
+// O2-NEXT:    ret bfloat [[TMP0]]
 //
 __bf16 test_f16altabs(__bf16 a) { return __builtin_pulp_f16altabs(a); }
 // O0-LABEL: define dso_local i32 @test_f16abs2(
@@ -66,18 +55,18 @@ __bf16 test_f16altabs(__bf16 a) { return __builtin_pulp_f16altabs(a); }
 // O0-NEXT:    [[A:%.*]] = alloca <2 x half>, align 4
 // O0-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
 // O0-NEXT:    [[A1:%.*]] = load <2 x half>, ptr [[A]], align 4
-// O0-NEXT:    [[TMP0:%.*]] = bitcast <2 x half> [[A1]] to i32
-// O0-NEXT:    [[TMP1:%.*]] = and i32 [[TMP0]], 2147450879
-// O0-NEXT:    [[TMP2:%.*]] = bitcast i32 [[TMP1]] to <2 x half>
-// O0-NEXT:    store <2 x half> [[TMP2]], ptr [[RETVAL]], align 4
-// O0-NEXT:    [[TMP3:%.*]] = load i32, ptr [[RETVAL]], align 4
-// O0-NEXT:    ret i32 [[TMP3]]
+// O0-NEXT:    [[TMP0:%.*]] = call <2 x half> @llvm.fabs.v2f16(<2 x half> [[A1]])
+// O0-NEXT:    store <2 x half> [[TMP0]], ptr [[RETVAL]], align 4
+// O0-NEXT:    [[TMP1:%.*]] = load i32, ptr [[RETVAL]], align 4
+// O0-NEXT:    ret i32 [[TMP1]]
 //
-// O2-LABEL: define dso_local noundef range(i32 0, 2147450880) i32 @test_f16abs2(
+// O2-LABEL: define dso_local noundef i32 @test_f16abs2(
 // O2-SAME: i32 noundef [[A_COERCE:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // O2-NEXT:  [[ENTRY:.*:]]
-// O2-NEXT:    [[TMP0:%.*]] = and i32 [[A_COERCE]], 2147450879
-// O2-NEXT:    ret i32 [[TMP0]]
+// O2-NEXT:    [[TMP0:%.*]] = bitcast i32 [[A_COERCE]] to <2 x half>
+// O2-NEXT:    [[TMP1:%.*]] = tail call <2 x half> @llvm.fabs.v2f16(<2 x half> [[TMP0]])
+// O2-NEXT:    [[TMP2:%.*]] = bitcast <2 x half> [[TMP1]] to i32
+// O2-NEXT:    ret i32 [[TMP2]]
 //
 v2h test_f16abs2(v2h a) { return __builtin_pulp_f16abs2(a); }
 // O0-LABEL: define dso_local i32 @test_f16altabs2(
@@ -87,20 +76,18 @@ v2h test_f16abs2(v2h a) { return __builtin_pulp_f16abs2(a); }
 // O0-NEXT:    [[A:%.*]] = alloca <2 x bfloat>, align 4
 // O0-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
 // O0-NEXT:    [[A1:%.*]] = load <2 x bfloat>, ptr [[A]], align 4
-// O0-NEXT:    [[TMP0:%.*]] = bitcast <2 x bfloat> [[A1]] to i32
-// O0-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP0]], i32 -32769)
-// O0-NEXT:    [[TMP2:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 2147483647)
-// O0-NEXT:    [[TMP3:%.*]] = bitcast i32 [[TMP2]] to <2 x bfloat>
-// O0-NEXT:    store <2 x bfloat> [[TMP3]], ptr [[RETVAL]], align 4
-// O0-NEXT:    [[TMP4:%.*]] = load i32, ptr [[RETVAL]], align 4
-// O0-NEXT:    ret i32 [[TMP4]]
+// O0-NEXT:    [[TMP0:%.*]] = call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[A1]])
+// O0-NEXT:    store <2 x bfloat> [[TMP0]], ptr [[RETVAL]], align 4
+// O0-NEXT:    [[TMP1:%.*]] = load i32, ptr [[RETVAL]], align 4
+// O0-NEXT:    ret i32 [[TMP1]]
 //
-// O2-LABEL: define dso_local i32 @test_f16altabs2(
-// O2-SAME: i32 noundef [[A_COERCE:%.*]]) local_unnamed_addr #[[ATTR2]] {
+// O2-LABEL: define dso_local noundef i32 @test_f16altabs2(
+// O2-SAME: i32 noundef [[A_COERCE:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // O2-NEXT:  [[ENTRY:.*:]]
-// O2-NEXT:    [[TMP0:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[A_COERCE]], i32 -32769)
-// O2-NEXT:    [[TMP1:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP0]], i32 2147483647)
-// O2-NEXT:    ret i32 [[TMP1]]
+// O2-NEXT:    [[TMP0:%.*]] = bitcast i32 [[A_COERCE]] to <2 x bfloat>
+// O2-NEXT:    [[TMP1:%.*]] = tail call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[TMP0]])
+// O2-NEXT:    [[TMP2:%.*]] = bitcast <2 x bfloat> [[TMP1]] to i32
+// O2-NEXT:    ret i32 [[TMP2]]
 //
 v2ah test_f16altabs2(v2ah a) { return __builtin_pulp_f16altabs2(a); }
 
@@ -113,24 +100,17 @@ v2ah test_f16altabs2(v2ah a) { return __builtin_pulp_f16altabs2(a); }
 // O0-NEXT:    [[VECINIT:%.*]] = insertelement <2 x bfloat> poison, bfloat [[TMP0]], i32 0
 // O0-NEXT:    [[TMP1:%.*]] = load bfloat, ptr [[P]], align 2
 // O0-NEXT:    [[VECINIT1:%.*]] = insertelement <2 x bfloat> [[VECINIT]], bfloat [[TMP1]], i32 1
-// O0-NEXT:    [[TMP2:%.*]] = bitcast <2 x bfloat> [[VECINIT1]] to i32
-// O0-NEXT:    [[TMP3:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP2]], i32 -32769)
-// O0-NEXT:    [[TMP4:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP3]], i32 2147483647)
-// O0-NEXT:    [[TMP5:%.*]] = bitcast i32 [[TMP4]] to <2 x bfloat>
-// O0-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP5]], i32 0
+// O0-NEXT:    [[TMP2:%.*]] = call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[VECINIT1]])
+// O0-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP2]], i32 0
 // O0-NEXT:    ret bfloat [[VECEXT]]
 //
 // O2-LABEL: define dso_local bfloat @test_f16altabs2_splat_lane0(
-// O2-SAME: ptr nofree noundef readonly captures(none) [[P:%.*]]) local_unnamed_addr #[[ATTR4:[0-9]+]] {
+// O2-SAME: ptr nofree noundef readonly captures(none) [[P:%.*]]) local_unnamed_addr #[[ATTR2:[0-9]+]] {
 // O2-NEXT:  [[ENTRY:.*:]]
 // O2-NEXT:    [[TMP0:%.*]] = load bfloat, ptr [[P]], align 2, !tbaa [[TBAA9:![0-9]+]]
 // O2-NEXT:    [[VECINIT:%.*]] = insertelement <2 x bfloat> poison, bfloat [[TMP0]], i64 0
-// O2-NEXT:    [[VECINIT1:%.*]] = shufflevector <2 x bfloat> [[VECINIT]], <2 x bfloat> poison, <2 x i32> zeroinitializer
-// O2-NEXT:    [[TMP1:%.*]] = bitcast <2 x bfloat> [[VECINIT1]] to i32
-// O2-NEXT:    [[TMP2:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 -32769)
-// O2-NEXT:    [[TMP3:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP2]], i32 2147483647)
-// O2-NEXT:    [[TMP4:%.*]] = trunc i32 [[TMP3]] to i16
-// O2-NEXT:    [[VECEXT:%.*]] = bitcast i16 [[TMP4]] to bfloat
+// O2-NEXT:    [[TMP1:%.*]] = tail call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[VECINIT]])
+// O2-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP1]], i64 0
 // O2-NEXT:    ret bfloat [[VECEXT]]
 //
 __bf16 test_f16altabs2_splat_lane0(__bf16 *p) {
@@ -142,22 +122,16 @@ __bf16 test_f16altabs2_splat_lane0(__bf16 *p) {
 // O0-NEXT:  [[ENTRY:.*:]]
 // O0-NEXT:    [[VECINIT:%.*]] = insertelement <2 x bfloat> poison, bfloat [[X]], i32 0
 // O0-NEXT:    [[VECINIT1:%.*]] = insertelement <2 x bfloat> [[VECINIT]], bfloat 0.000000e+00, i32 1
-// O0-NEXT:    [[TMP0:%.*]] = bitcast <2 x bfloat> [[VECINIT1]] to i32
-// O0-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP0]], i32 -32769)
-// O0-NEXT:    [[TMP2:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 2147483647)
-// O0-NEXT:    [[TMP3:%.*]] = bitcast i32 [[TMP2]] to <2 x bfloat>
-// O0-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP3]], i32 0
+// O0-NEXT:    [[TMP0:%.*]] = call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[VECINIT1]])
+// O0-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP0]], i32 0
 // O0-NEXT:    ret bfloat [[VECEXT]]
 //
 // O2-LABEL: define dso_local bfloat @test_f16altabs2_lo_lane0(
-// O2-SAME: bfloat noundef [[X:%.*]]) local_unnamed_addr #[[ATTR2]] {
+// O2-SAME: bfloat noundef [[X:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // O2-NEXT:  [[ENTRY:.*:]]
 // O2-NEXT:    [[VECINIT1:%.*]] = insertelement <2 x bfloat> <bfloat poison, bfloat 0.000000e+00>, bfloat [[X]], i64 0
-// O2-NEXT:    [[TMP0:%.*]] = bitcast <2 x bfloat> [[VECINIT1]] to i32
-// O2-NEXT:    [[TMP1:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP0]], i32 -32769)
-// O2-NEXT:    [[TMP2:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 2147483647)
-// O2-NEXT:    [[TMP3:%.*]] = trunc i32 [[TMP2]] to i16
-// O2-NEXT:    [[VECEXT:%.*]] = bitcast i16 [[TMP3]] to bfloat
+// O2-NEXT:    [[TMP0:%.*]] = tail call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[VECINIT1]])
+// O2-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP0]], i64 0
 // O2-NEXT:    ret bfloat [[VECEXT]]
 //
 __bf16 test_f16altabs2_lo_lane0(__bf16 x) {
@@ -168,23 +142,16 @@ __bf16 test_f16altabs2_lo_lane0(__bf16 x) {
 // O0-SAME: bfloat noundef [[X:%.*]]) #[[ATTR0]] {
 // O0-NEXT:  [[ENTRY:.*:]]
 // O0-NEXT:    [[VECINIT:%.*]] = insertelement <2 x bfloat> <bfloat 0.000000e+00, bfloat poison>, bfloat [[X]], i32 1
-// O0-NEXT:    [[TMP0:%.*]] = bitcast <2 x bfloat> [[VECINIT]] to i32
-// O0-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP0]], i32 -32769)
-// O0-NEXT:    [[TMP2:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 2147483647)
-// O0-NEXT:    [[TMP3:%.*]] = bitcast i32 [[TMP2]] to <2 x bfloat>
-// O0-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP3]], i32 1
+// O0-NEXT:    [[TMP0:%.*]] = call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[VECINIT]])
+// O0-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP0]], i32 1
 // O0-NEXT:    ret bfloat [[VECEXT]]
 //
 // O2-LABEL: define dso_local bfloat @test_f16altabs2_hi_lane1(
-// O2-SAME: bfloat noundef [[X:%.*]]) local_unnamed_addr #[[ATTR2]] {
+// O2-SAME: bfloat noundef [[X:%.*]]) local_unnamed_addr #[[ATTR0]] {
 // O2-NEXT:  [[ENTRY:.*:]]
 // O2-NEXT:    [[VECINIT:%.*]] = insertelement <2 x bfloat> <bfloat 0.000000e+00, bfloat poison>, bfloat [[X]], i64 1
-// O2-NEXT:    [[TMP0:%.*]] = bitcast <2 x bfloat> [[VECINIT]] to i32
-// O2-NEXT:    [[TMP1:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP0]], i32 -32769)
-// O2-NEXT:    [[TMP2:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 2147483647)
-// O2-NEXT:    [[EXTELT_OFFSET:%.*]] = lshr i32 [[TMP2]], 16
-// O2-NEXT:    [[TMP3:%.*]] = trunc nuw i32 [[EXTELT_OFFSET]] to i16
-// O2-NEXT:    [[VECEXT:%.*]] = bitcast i16 [[TMP3]] to bfloat
+// O2-NEXT:    [[TMP0:%.*]] = tail call <2 x bfloat> @llvm.fabs.v2bf16(<2 x bfloat> [[VECINIT]])
+// O2-NEXT:    [[VECEXT:%.*]] = extractelement <2 x bfloat> [[TMP0]], i64 1
 // O2-NEXT:    ret bfloat [[VECEXT]]
 //
 __bf16 test_f16altabs2_hi_lane1(__bf16 x) {
@@ -203,13 +170,9 @@ __bf16 test_f16altabs2_hi_lane1(__bf16 x) {
 // O0:       [[FOR_BODY]]:
 // O0-NEXT:    [[ARRAYIDX:%.*]] = getelementptr inbounds bfloat, ptr [[SRC]], i32 [[I_0]]
 // O0-NEXT:    [[TMP0:%.*]] = load bfloat, ptr [[ARRAYIDX]], align 2
-// O0-NEXT:    [[TMP1:%.*]] = bitcast bfloat [[TMP0]] to i16
-// O0-NEXT:    [[TMP2:%.*]] = zext i16 [[TMP1]] to i32
-// O0-NEXT:    [[TMP3:%.*]] = call i32 @llvm.riscv.pulp.bclr(i32 [[TMP2]], i32 -32769)
-// O0-NEXT:    [[TMP4:%.*]] = trunc i32 [[TMP3]] to i16
-// O0-NEXT:    [[TMP5:%.*]] = bitcast i16 [[TMP4]] to bfloat
+// O0-NEXT:    [[TMP1:%.*]] = call bfloat @llvm.fabs.bf16(bfloat [[TMP0]])
 // O0-NEXT:    [[ARRAYIDX1:%.*]] = getelementptr inbounds bfloat, ptr [[DST]], i32 [[I_0]]
-// O0-NEXT:    store bfloat [[TMP5]], ptr [[ARRAYIDX1]], align 2
+// O0-NEXT:    store bfloat [[TMP1]], ptr [[ARRAYIDX1]], align 2
 // O0-NEXT:    br label %[[FOR_INC]]
 // O0:       [[FOR_INC]]:
 // O0-NEXT:    [[INC]] = add nsw i32 [[I_0]], 1
@@ -218,7 +181,7 @@ __bf16 test_f16altabs2_hi_lane1(__bf16 x) {
 // O0-NEXT:    ret void
 //
 // O2-LABEL: define dso_local void @test_f16altabs_loop(
-// O2-SAME: ptr nofree noundef writeonly captures(none) [[DST:%.*]], ptr nofree noundef readonly captures(none) [[SRC:%.*]], i32 noundef [[N:%.*]]) local_unnamed_addr #[[ATTR5:[0-9]+]] {
+// O2-SAME: ptr nofree noundef writeonly captures(none) [[DST:%.*]], ptr nofree noundef readonly captures(none) [[SRC:%.*]], i32 noundef [[N:%.*]]) local_unnamed_addr #[[ATTR3:[0-9]+]] {
 // O2-NEXT:  [[ENTRY:.*]]:
 // O2-NEXT:    [[CMP5:%.*]] = icmp sgt i32 [[N]], 0
 // O2-NEXT:    br i1 [[CMP5]], label %[[FOR_BODY:.*]], label %[[FOR_COND_CLEANUP:.*]]
@@ -227,12 +190,10 @@ __bf16 test_f16altabs2_hi_lane1(__bf16 x) {
 // O2:       [[FOR_BODY]]:
 // O2-NEXT:    [[I_06:%.*]] = phi i32 [ [[INC:%.*]], %[[FOR_BODY]] ], [ 0, %[[ENTRY]] ]
 // O2-NEXT:    [[ARRAYIDX:%.*]] = getelementptr inbounds nuw [2 x i8], ptr [[SRC]], i32 [[I_06]]
-// O2-NEXT:    [[TMP0:%.*]] = load i16, ptr [[ARRAYIDX]], align 2, !tbaa [[TBAA9]]
-// O2-NEXT:    [[TMP1:%.*]] = zext i16 [[TMP0]] to i32
-// O2-NEXT:    [[TMP2:%.*]] = tail call i32 @llvm.riscv.pulp.bclr(i32 [[TMP1]], i32 -32769)
-// O2-NEXT:    [[TMP3:%.*]] = trunc i32 [[TMP2]] to i16
+// O2-NEXT:    [[TMP0:%.*]] = load bfloat, ptr [[ARRAYIDX]], align 2, !tbaa [[TBAA9]]
+// O2-NEXT:    [[TMP1:%.*]] = tail call bfloat @llvm.fabs.bf16(bfloat [[TMP0]])
 // O2-NEXT:    [[ARRAYIDX1:%.*]] = getelementptr inbounds nuw [2 x i8], ptr [[DST]], i32 [[I_06]]
-// O2-NEXT:    store i16 [[TMP3]], ptr [[ARRAYIDX1]], align 2, !tbaa [[TBAA9]]
+// O2-NEXT:    store bfloat [[TMP1]], ptr [[ARRAYIDX1]], align 2, !tbaa [[TBAA9]]
 // O2-NEXT:    [[INC]] = add nuw nsw i32 [[I_06]], 1
 // O2-NEXT:    [[EXITCOND_NOT:%.*]] = icmp eq i32 [[INC]], [[N]]
 // O2-NEXT:    br i1 [[EXITCOND_NOT]], label %[[FOR_COND_CLEANUP]], label %[[FOR_BODY]], !llvm.loop [[LOOP11:![0-9]+]]
