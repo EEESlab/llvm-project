@@ -24,8 +24,6 @@ define float @dot(ptr nocapture noundef readonly %a, ptr nocapture noundef reado
 ; ZFINX-NEXT:    sub a2, a3, a1
 ; ZFINX-NEXT:    srli a4, a2, 2
 ; ZFINX-NEXT:    li a2, 0
-; ZFINX-NEXT:    .p2align 2
-; ZFINX-NEXT:  # %bb.6: # %for.body.preheader
 ; ZFINX-NEXT:    lp.setup x0, a4, .LBB0_5
 ; ZFINX-NEXT:  .LBB0_2: # Block address taken
 ; ZFINX-NEXT:    # %for.body
@@ -53,8 +51,6 @@ define float @dot(ptr nocapture noundef readonly %a, ptr nocapture noundef reado
 ; F-NEXT:    fmv.w.x fa0, zero
 ; F-NEXT:    sub a3, a2, a1
 ; F-NEXT:    srli a3, a3, 2
-; F-NEXT:    .p2align 2
-; F-NEXT:  # %bb.6: # %for.body.preheader
 ; F-NEXT:    lp.setup x0, a3, .LBB0_5
 ; F-NEXT:  .LBB0_2: # Block address taken
 ; F-NEXT:    # %for.body
@@ -101,8 +97,6 @@ define float @dot_stride(ptr nocapture noundef readonly %a, i32 noundef %stride,
 ; ZFINX-NEXT:    blez a2, .LBB1_3
 ; ZFINX-NEXT:  # %bb.1: # %for.body.preheader
 ; ZFINX-NEXT:    slli a1, a1, 2
-; ZFINX-NEXT:    .p2align 2
-; ZFINX-NEXT:  # %bb.5: # %for.body.preheader
 ; ZFINX-NEXT:    lp.setup x0, a2, .LBB1_4
 ; ZFINX-NEXT:  .LBB1_2: # Block address taken
 ; ZFINX-NEXT:    # %for.body
@@ -123,8 +117,6 @@ define float @dot_stride(ptr nocapture noundef readonly %a, i32 noundef %stride,
 ; F-NEXT:    blez a2, .LBB1_3
 ; F-NEXT:  # %bb.1: # %for.body.preheader
 ; F-NEXT:    slli a1, a1, 2
-; F-NEXT:    .p2align 2
-; F-NEXT:  # %bb.5: # %for.body.preheader
 ; F-NEXT:    lp.setup x0, a2, .LBB1_4
 ; F-NEXT:  .LBB1_2: # Block address taken
 ; F-NEXT:    # %for.body
@@ -168,8 +160,6 @@ define void @scale_store(ptr nocapture noundef writeonly %o, float noundef %k, i
 ; ZFINX-NEXT:    sub a3, a2, a0
 ; ZFINX-NEXT:    srli a4, a3, 2
 ; ZFINX-NEXT:    li a3, 0
-; ZFINX-NEXT:    .p2align 2
-; ZFINX-NEXT:  # %bb.5: # %for.body.preheader
 ; ZFINX-NEXT:    lp.setup x0, a4, .LBB2_4
 ; ZFINX-NEXT:  .LBB2_2: # Block address taken
 ; ZFINX-NEXT:    # %for.body
@@ -195,8 +185,6 @@ define void @scale_store(ptr nocapture noundef writeonly %o, float noundef %k, i
 ; F-NEXT:    sub a2, a1, a0
 ; F-NEXT:    srli a3, a2, 2
 ; F-NEXT:    li a2, 0
-; F-NEXT:    .p2align 2
-; F-NEXT:  # %bb.5: # %for.body.preheader
 ; F-NEXT:    lp.setup x0, a3, .LBB2_4
 ; F-NEXT:  .LBB2_2: # Block address taken
 ; F-NEXT:    # %for.body

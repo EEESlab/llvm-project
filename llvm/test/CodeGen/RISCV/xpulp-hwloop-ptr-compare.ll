@@ -22,8 +22,6 @@ define dso_local void @copy_loop(ptr noalias nocapture noundef writeonly %d, ptr
 ; CHECK-NEXT:    add a2, a0, a2
 ; CHECK-NEXT:    sub a3, a2, a0
 ; CHECK-NEXT:    srli a3, a3, 2
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.5: # %for.body.preheader
 ; CHECK-NEXT:    lp.setup x0, a3, .LBB0_4
 ; CHECK-NEXT:  .LBB0_2: # Block address taken
 ; CHECK-NEXT:    # %for.body
@@ -62,8 +60,6 @@ define dso_local void @add_k64(ptr noalias nocapture noundef writeonly %a, ptr n
 ; CHECK-NEXT:    addi a3, a0, 128
 ; CHECK-NEXT:    sub a4, a3, a0
 ; CHECK-NEXT:    srli a4, a4, 1
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.4: # %entry
 ; CHECK-NEXT:    lp.setup x0, a4, .LBB1_3
 ; CHECK-NEXT:  .LBB1_1: # Block address taken
 ; CHECK-NEXT:    # %for.body
@@ -106,8 +102,6 @@ define dso_local void @fill_k5000(ptr noalias nocapture noundef writeonly %a, pt
 ; CHECK-NEXT:    add a2, a0, a2
 ; CHECK-NEXT:    sub a3, a2, a0
 ; CHECK-NEXT:    srli a3, a3, 2
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.4: # %entry
 ; CHECK-NEXT:    lp.setup x0, a3, .LBB2_3
 ; CHECK-NEXT:  .LBB2_1: # Block address taken
 ; CHECK-NEXT:    # %for.body
@@ -146,8 +140,6 @@ define dso_local void @rev_k32(ptr noalias nocapture noundef writeonly %a, ptr n
 ; CHECK-NEXT:    addi a0, a0, -4
 ; CHECK-NEXT:    sub a3, a2, a0
 ; CHECK-NEXT:    srli a3, a3, 2
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.4: # %entry
 ; CHECK-NEXT:    lp.setup x0, a3, .LBB3_3
 ; CHECK-NEXT:  .LBB3_1: # Block address taken
 ; CHECK-NEXT:    # %for.body
@@ -187,11 +179,7 @@ define dso_local void @store_only(ptr nocapture noundef writeonly %a, i32 nounde
 ; CHECK-NEXT:    add a1, a0, a1
 ; CHECK-NEXT:    sub a3, a1, a0
 ; CHECK-NEXT:    li a2, 90
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.6: # %for.body.preheader
-; CHECK-NEXT:    lp.setup x0, a3, .LBB4_4
-; CHECK-NEXT:  .LBB4_5:
-; CHECK-NEXT:    nop
+; CHECK-NEXT:    lp.setup x0, a3, .LBB4_5
 ; CHECK-NEXT:  .LBB4_2: # Block address taken
 ; CHECK-NEXT:    # %for.body
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
@@ -199,6 +187,9 @@ define dso_local void @store_only(ptr nocapture noundef writeonly %a, i32 nounde
 ; CHECK-NEXT:  .LBB4_4: # in Loop: Header=BB4_2 Depth=1
 ; CHECK-NEXT:    # Label of block must be emitted
 ; CHECK-NEXT:    p.sb a2, 1(a0!)
+; CHECK-NEXT:  .LBB4_5: # in Loop: Header=BB4_2 Depth=1
+; CHECK-NEXT:    # Label of block must be emitted
+; CHECK-NEXT:    nop
 ; CHECK-NEXT:  .LBB4_3: # %for.cond.cleanup
 ; CHECK-NEXT:    ret
 ; CHECK-NEXT:  .Ltmp4: # Address of block that was removed by CodeGen

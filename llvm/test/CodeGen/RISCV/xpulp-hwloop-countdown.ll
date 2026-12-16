@@ -55,8 +55,6 @@ define i32 @single31(i32 %x, i32 %y) {
 ; CHECK-LABEL: single31:
 ; CHECK:       # %bb.0: # %entry
 ; CHECK-NEXT:    li a3, 31
-; CHECK-NEXT:    .p2align 2
-; CHECK-NEXT:  # %bb.4: # %entry
 ; CHECK-NEXT:    lp.setupi x0, 31, .LBB1_3
 ; CHECK-NEXT:  .LBB1_1: # Block address taken
 ; CHECK-NEXT:    # %for.body
