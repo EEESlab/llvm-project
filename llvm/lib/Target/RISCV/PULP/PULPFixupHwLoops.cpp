@@ -167,24 +167,9 @@ bool PULPFixupHwLoops::runOnMachineFunction(MachineFunction &MF) {
   bool fixedLatch = fixupLoopLatch(MF);
   bool fixedInstr = fixupLoopInstrs(MF);
 
-  // TODO Move to own function
-  for (MachineBasicBlock &MBB : MF) {
-    unsigned instrs = 0;
-    for (MachineInstr &MI : MBB) {
-      instrs++;
-      // If this is a loop instruction that has not been moved to a dedicated
-      // block (for alignment of that block), then split and align it.
-      if (isHardwareLoop(MI) && instrs > 1) {
-        MachineBasicBlock *New = splitMBBAt(&MBB, MI);
-        if (New == &MBB) {
-          // Nothing changed
-          continue;
-        }
-        New->setAlignment(Align(4));
-        break;
-      }
-    }
-  }
+  // The loop setup is not aligned: GAP9 needs no alignment of lp.setup or of
+  // the loop start (GAP9 GCC aligns neither), and aligning it executed a
+  // c.nop on every entry into the loop that falls through to it.
 
   return removedLoops || fixedLayout || fixedPreHd || fixedLatch || fixedInstr;
 }
@@ -875,7 +860,7 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
         continue;
       }
       if (isHardwareLoop(*MII)) {
-        bool offsetIncrease = 0;
+        unsigned offsetIncrease = 0;
         assert(MII->getOperand(0).isMBB() &&
                "Expect a basic block as loop operand");
         MachineBasicBlock *TargetBB = MII->getOperand(0).getMBB();
@@ -950,39 +935,49 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
           abort();
         }
         if (LoopLen < 4) {
-          // Loop length is too small (must be at least two instructions): Fill
-          // up with nops.
-          // The nops go right after the setup, where the loop starts. The
-          // setup is a terminator and a block may not continue after its
-          // terminators (the machine verifier rejects it), so when the setup
-          // ends its block, put the nops in a block of their own between it
-          // and the block it falls into. Not at the start of that block:
-          // other blocks may jump to its label and must still skip the nops.
-          // The instructions and their addresses are the same as with the
-          // nops in the setup's block.
-          MachineBasicBlock *PadMBB = &MBB;
-          MachineBasicBlock::iterator PadPt = inspt;
-          MachineBasicBlock *Next = MBB.getNextNode();
-          if (inspt == MBB.end() && Next && MBB.isSuccessor(Next)) {
-            PadMBB = MF.CreateMachineBasicBlock();
-            MF.insert(Next->getIterator(), PadMBB);
-            MBB.replaceSuccessor(Next, PadMBB);
-            PadMBB->addSuccessor(Next);
-            PadPt = PadMBB->end();
-          }
+          // Loop length is too small (the end must be at least 4 bytes after
+          // the start: two instructions). Pad as GAP9 GCC does: NOPs after
+          // the last instruction, the last NOP being the new loop end, so a
+          // one-instruction body runs one NOP per iteration (body; nop), not
+          // two compressed ones in front of it (c.nop; c.nop; body).
+          // LoopLen does not count the end instruction: it grows by the old
+          // end and by every NOP but the last.
+          MachineBasicBlock *OldEnd = TargetBB;
+          MachineBasicBlock *NewEnd = MF.CreateMachineBasicBlock();
+          MF.insert(std::next(OldEnd->getIterator()), NewEnd);
+          NewEnd->transferSuccessors(OldEnd);
+          OldEnd->addSuccessor(NewEnd);
+          // The terminators (PseudoLOOPend) go with the end.
+          NewEnd->splice(NewEnd->end(), OldEnd, OldEnd->getFirstTerminator(),
+                         OldEnd->end());
+          NewEnd->setLabelMustBeEmitted();
+          for (const MachineInstr &MI : *OldEnd)
+            LoopLen += getMISize(MI);
+          auto AddNOP = [&](MachineBasicBlock &B) {
+            MachineInstr *NOP = BuildMI(B, B.getFirstTerminator(), DL,
+                                        RII->get(RISCV::ADDI), RISCV::X0)
+                                    .addReg(RISCV::X0)
+                                    .addImm(0);
+            return getMISize(*NOP);
+          };
+          unsigned PadSize = 0;
           while (LoopLen < 4) {
-            MachineInstrBuilder NOP = BuildMI(*PadMBB, PadPt, DL,
-                                              RII->get(RISCV::ADDI));
-            NOP.addReg(RISCV::X0, RegState::Define);
-            NOP.addReg(RISCV::X0);
-            NOP.addImm(0);
-            LoopLen += getMISize(*NOP.getInstr());
-            offsetIncrease += getMISize(*NOP.getInstr());
+            unsigned Size = AddNOP(*OldEnd);
+            LoopLen += Size;
+            PadSize += Size;
           }
-          if (PadMBB != &MBB) {
-            LivePhysRegs LiveRegs;
-            computeAndAddLiveIns(LiveRegs, *PadMBB);
-          }
+          unsigned OldEndSize = 0;
+          for (const MachineInstr &MI : *OldEnd)
+            OldEndSize += getMISize(MI);
+          BlockToInstOffset[NewEnd] = BlockToInstOffset[OldEnd] + OldEndSize;
+          PadSize += AddNOP(*NewEnd);
+          MII->getOperand(0).setMBB(NewEnd);
+          LivePhysRegs LiveRegs;
+          computeAndAddLiveIns(LiveRegs, *NewEnd);
+          // The blocks after the new end moved by the NOPs.
+          for (MachineBasicBlock *B = NewEnd->getNextNode(); B;
+               B = B->getNextNode())
+            BlockToInstOffset[B] += PadSize;
         }
 
         // If the changes to the loop instructions caused the length of the
