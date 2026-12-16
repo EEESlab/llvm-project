@@ -9,10 +9,12 @@
 // prototypes (float16 = _Float16, float16alt = __bf16, v2h / v2ah = two of
 // them in 32 bits) and map to their llvm.riscv.pulp.* intrinsics: float16 as
 // half, float16alt as its 16 bits (i16), the packed pairs as their 32 bits
-// (i32). Without the GAP9 half-precision extensions they are rejected.
+// (i32). rintohf2/rdownohf2/rupohf2 are fpext to float and rintsf2/...;
+// truncf16/truncf16a are lane 0. Without the GAP9 half-precision extensions they are rejected.
 
 typedef _Float16 v2h __attribute__((vector_size(4)));
 typedef __bf16 v2ah __attribute__((vector_size(4)));
+typedef short v2s __attribute__((vector_size(4)));
 
 #ifdef NOFP16
 void test_nofp16(_Float16 h, __bf16 b, v2h vh, v2ah vb) {
@@ -21,6 +23,11 @@ void test_nofp16(_Float16 h, __bf16 b, v2h vh, v2ah vb) {
   (void)__builtin_pulp_f16max2(vh, vh); // expected-error {{'__builtin_pulp_f16max2' needs target feature xpulpfvec,zhinx}}
   (void)__builtin_pulp_f16altmax2(vb, vb); // expected-error {{'__builtin_pulp_f16altmax2' needs target feature xpulpfvec,xpulpf16alt}}
   (void)__builtin_pulp_v2hftov2ohf(vh); // expected-error {{'__builtin_pulp_v2hftov2ohf' needs target feature xpulpfvec,zhinx,xpulpf16alt}}
+  (void)__builtin_pulp_rinthf2(h); // expected-error {{'__builtin_pulp_rinthf2' needs target feature xpulpv,(zhinx|zfh)}}
+  (void)__builtin_pulp_rintohf2(b); // expected-error {{'__builtin_pulp_rintohf2' needs target feature xpulpv,xpulpf16alt}}
+  (void)__builtin_pulp_truncf16(vh); // expected-error {{'__builtin_pulp_truncf16' needs target feature xpulpfvec,zhinx}}
+  (void)__builtin_pulp_truncf16a(vb); // expected-error {{'__builtin_pulp_truncf16a' needs target feature xpulpfvec,xpulpf16alt}}
+  (void)__builtin_pulp_v2ohftov2hi(vb); // expected-error {{'__builtin_pulp_v2ohftov2hi' needs target feature xpulpfvec,xpulpf16alt}}
 }
 #else
 // CHECK-LABEL: define dso_local half @test_f16max(
@@ -179,6 +186,131 @@ v2ah test_v2hftov2ohf(v2h a) { return __builtin_pulp_v2hftov2ohf(a); }
 // CHECK-NEXT:    ret i32 [[TMP3]]
 //
 v2h test_v2ohftov2hf(v2ah a) { return __builtin_pulp_v2ohftov2hf(a); }
+// CHECK-LABEL: define dso_local i32 @test_rinthf2(
+// CHECK-SAME: half noundef [[A:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[TMP0:%.*]] = call i32 @llvm.riscv.pulp.rinthf2(half [[A]])
+// CHECK-NEXT:    ret i32 [[TMP0]]
+//
+int test_rinthf2(_Float16 a) { return __builtin_pulp_rinthf2(a); }
+// CHECK-LABEL: define dso_local i32 @test_rdownhf2(
+// CHECK-SAME: half noundef [[A:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[TMP0:%.*]] = call i32 @llvm.riscv.pulp.rdownhf2(half [[A]])
+// CHECK-NEXT:    ret i32 [[TMP0]]
+//
+int test_rdownhf2(_Float16 a) { return __builtin_pulp_rdownhf2(a); }
+// CHECK-LABEL: define dso_local i32 @test_ruphf2(
+// CHECK-SAME: half noundef [[A:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[TMP0:%.*]] = call i32 @llvm.riscv.pulp.ruphf2(half [[A]])
+// CHECK-NEXT:    ret i32 [[TMP0]]
+//
+int test_ruphf2(_Float16 a) { return __builtin_pulp_ruphf2(a); }
+// CHECK-LABEL: define dso_local i32 @test_rintohf2(
+// CHECK-SAME: bfloat noundef [[A:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[TMP0:%.*]] = fpext bfloat [[A]] to float
+// CHECK-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.rintsf2(float [[TMP0]])
+// CHECK-NEXT:    ret i32 [[TMP1]]
+//
+int test_rintohf2(__bf16 a) { return __builtin_pulp_rintohf2(a); }
+// CHECK-LABEL: define dso_local i32 @test_rdownohf2(
+// CHECK-SAME: bfloat noundef [[A:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[TMP0:%.*]] = fpext bfloat [[A]] to float
+// CHECK-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.rdownsf2(float [[TMP0]])
+// CHECK-NEXT:    ret i32 [[TMP1]]
+//
+int test_rdownohf2(__bf16 a) { return __builtin_pulp_rdownohf2(a); }
+// CHECK-LABEL: define dso_local i32 @test_rupohf2(
+// CHECK-SAME: bfloat noundef [[A:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[TMP0:%.*]] = fpext bfloat [[A]] to float
+// CHECK-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.rupsf2(float [[TMP0]])
+// CHECK-NEXT:    ret i32 [[TMP1]]
+//
+int test_rupohf2(__bf16 a) { return __builtin_pulp_rupohf2(a); }
+// CHECK-LABEL: define dso_local half @test_truncf16(
+// CHECK-SAME: i32 noundef [[A_COERCE:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[A:%.*]] = alloca <2 x half>, align 4
+// CHECK-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
+// CHECK-NEXT:    [[A1:%.*]] = load <2 x half>, ptr [[A]], align 4
+// CHECK-NEXT:    [[TMP0:%.*]] = extractelement <2 x half> [[A1]], i64 0
+// CHECK-NEXT:    ret half [[TMP0]]
+//
+_Float16 test_truncf16(v2h a) { return __builtin_pulp_truncf16(a); }
+// CHECK-LABEL: define dso_local bfloat @test_truncf16a(
+// CHECK-SAME: i32 noundef [[A_COERCE:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[A:%.*]] = alloca <2 x bfloat>, align 4
+// CHECK-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
+// CHECK-NEXT:    [[A1:%.*]] = load <2 x bfloat>, ptr [[A]], align 4
+// CHECK-NEXT:    [[TMP0:%.*]] = extractelement <2 x bfloat> [[A1]], i64 0
+// CHECK-NEXT:    ret bfloat [[TMP0]]
+//
+__bf16 test_truncf16a(v2ah a) { return __builtin_pulp_truncf16a(a); }
+// CHECK-LABEL: define dso_local i32 @test_v2ohftov2hi(
+// CHECK-SAME: i32 noundef [[A_COERCE:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[RETVAL:%.*]] = alloca <2 x i16>, align 4
+// CHECK-NEXT:    [[A:%.*]] = alloca <2 x bfloat>, align 4
+// CHECK-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
+// CHECK-NEXT:    [[A1:%.*]] = load <2 x bfloat>, ptr [[A]], align 4
+// CHECK-NEXT:    [[TMP0:%.*]] = bitcast <2 x bfloat> [[A1]] to i32
+// CHECK-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.v2ohftov2hi(i32 [[TMP0]])
+// CHECK-NEXT:    [[TMP2:%.*]] = bitcast i32 [[TMP1]] to <2 x i16>
+// CHECK-NEXT:    store <2 x i16> [[TMP2]], ptr [[RETVAL]], align 4
+// CHECK-NEXT:    [[TMP3:%.*]] = load i32, ptr [[RETVAL]], align 4
+// CHECK-NEXT:    ret i32 [[TMP3]]
+//
+v2s test_v2ohftov2hi(v2ah a) { return __builtin_pulp_v2ohftov2hi(a); }
+// CHECK-LABEL: define dso_local i32 @test_v2ohftov2hi_u(
+// CHECK-SAME: i32 noundef [[A_COERCE:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[RETVAL:%.*]] = alloca <2 x i16>, align 4
+// CHECK-NEXT:    [[A:%.*]] = alloca <2 x bfloat>, align 4
+// CHECK-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
+// CHECK-NEXT:    [[A1:%.*]] = load <2 x bfloat>, ptr [[A]], align 4
+// CHECK-NEXT:    [[TMP0:%.*]] = bitcast <2 x bfloat> [[A1]] to i32
+// CHECK-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.v2ohftov2hi.u(i32 [[TMP0]])
+// CHECK-NEXT:    [[TMP2:%.*]] = bitcast i32 [[TMP1]] to <2 x i16>
+// CHECK-NEXT:    store <2 x i16> [[TMP2]], ptr [[RETVAL]], align 4
+// CHECK-NEXT:    [[TMP3:%.*]] = load i32, ptr [[RETVAL]], align 4
+// CHECK-NEXT:    ret i32 [[TMP3]]
+//
+v2s test_v2ohftov2hi_u(v2ah a) { return __builtin_pulp_v2ohftov2hi_u(a); }
+// CHECK-LABEL: define dso_local i32 @test_v2hitov2ohf(
+// CHECK-SAME: i32 noundef [[A_COERCE:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[RETVAL:%.*]] = alloca <2 x bfloat>, align 4
+// CHECK-NEXT:    [[A:%.*]] = alloca <2 x i16>, align 4
+// CHECK-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
+// CHECK-NEXT:    [[A1:%.*]] = load <2 x i16>, ptr [[A]], align 4
+// CHECK-NEXT:    [[TMP0:%.*]] = bitcast <2 x i16> [[A1]] to i32
+// CHECK-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.v2hitov2ohf(i32 [[TMP0]])
+// CHECK-NEXT:    [[TMP2:%.*]] = bitcast i32 [[TMP1]] to <2 x bfloat>
+// CHECK-NEXT:    store <2 x bfloat> [[TMP2]], ptr [[RETVAL]], align 4
+// CHECK-NEXT:    [[TMP3:%.*]] = load i32, ptr [[RETVAL]], align 4
+// CHECK-NEXT:    ret i32 [[TMP3]]
+//
+v2ah test_v2hitov2ohf(v2s a) { return __builtin_pulp_v2hitov2ohf(a); }
+// CHECK-LABEL: define dso_local i32 @test_v2hitov2ohf_u(
+// CHECK-SAME: i32 noundef [[A_COERCE:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[RETVAL:%.*]] = alloca <2 x bfloat>, align 4
+// CHECK-NEXT:    [[A:%.*]] = alloca <2 x i16>, align 4
+// CHECK-NEXT:    store i32 [[A_COERCE]], ptr [[A]], align 4
+// CHECK-NEXT:    [[A1:%.*]] = load <2 x i16>, ptr [[A]], align 4
+// CHECK-NEXT:    [[TMP0:%.*]] = bitcast <2 x i16> [[A1]] to i32
+// CHECK-NEXT:    [[TMP1:%.*]] = call i32 @llvm.riscv.pulp.v2hitov2ohf.u(i32 [[TMP0]])
+// CHECK-NEXT:    [[TMP2:%.*]] = bitcast i32 [[TMP1]] to <2 x bfloat>
+// CHECK-NEXT:    store <2 x bfloat> [[TMP2]], ptr [[RETVAL]], align 4
+// CHECK-NEXT:    [[TMP3:%.*]] = load i32, ptr [[RETVAL]], align 4
+// CHECK-NEXT:    ret i32 [[TMP3]]
+//
+v2ah test_v2hitov2ohf_u(v2s a) { return __builtin_pulp_v2hitov2ohf_u(a); }
 // A float argument where float16alt is expected is converted, as in GCC.
 // CHECK-LABEL: define dso_local bfloat @test_f16altmax_float_arg(
 // CHECK-SAME: float noundef [[A:%.*]], bfloat noundef [[B:%.*]]) #[[ATTR0]] {

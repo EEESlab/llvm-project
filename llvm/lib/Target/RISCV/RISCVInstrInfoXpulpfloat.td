@@ -557,3 +557,25 @@ def : Pat<(v2bf16 (bitconvert (v2f16 GPRAV2F16:$rs1))),
 def : Pat<(v2f16 (bitconvert (v2bf16 GPRAV2BF16:$rs1))),
           (COPY_TO_REGCLASS GPRAV2BF16:$rs1, GPRAV2F16)>;
 }
+
+// The packed conversion builtins (GAP9 GCC: one vfcvt each). The pairs are
+// their 32 bits in a GPR; the to-int forms round with frm and saturate, the
+// .ah forms round to nearest-even.
+class PulpVFCvtPat<Intrinsic Intr, Instruction Inst>
+    : Pat<(i32 (Intr (i32 GPR:$rs1))), (Inst GPR:$rs1)>;
+let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx] in {
+def : PulpVFCvtPat<int_riscv_pulp_v2hftov2hi, VFCVT_X_H_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hftov2hi_u, VFCVT_XU_H_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2hf, VFCVT_H_X_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2hf_u, VFCVT_H_XU_INX>;
+}
+let Predicates = [HasVendorXpulpfvec, HasVendorXpulpf16alt] in {
+def : PulpVFCvtPat<int_riscv_pulp_v2ohftov2hi, VFCVT_X_AH_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2ohftov2hi_u, VFCVT_XU_AH_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2ohf, VFCVT_AH_X_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2ohf_u, VFCVT_AH_XU_INX>;
+}
+let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx, HasVendorXpulpf16alt] in {
+def : PulpVFCvtPat<int_riscv_pulp_v2hftov2ohf, VFCVT_AH_H_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2ohftov2hf, VFCVT_H_AH_INX>;
+}

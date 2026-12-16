@@ -4,10 +4,10 @@
 ; RUN:   -verify-machineinstrs < %s | FileCheck %s
 
 ; Guards 20/F042: the GAP9 half-precision builtins. float16 max/min/sqrt are
-; fmax.h/fmin.h/fsqrt.h; the packed v2h forms are one scalar .h operation per
-; lane; the bfloat16 forms (passed as their i16 / i32 bits) are computed on
-; f32 in the GPRs with integer shifts and round-to-nearest-even, never through
-; the libcall __truncsfbf2 (missing from GAP9's libgcc). max/min keep the
+; fmax.h/fmin.h/fsqrt.h; the bfloat16 forms (passed as their i16 / i32 bits)
+; are fmax.ah/fmin.ah/fsqrt.ah, the packed forms vfmax/vfmin (.h, .ah), and
+; the packed format conversions vfcvt.ah.h/vfcvt.h.ah, as GAP9 GCC; never the
+; libcall __truncsfbf2 (missing from GAP9's libgcc). max/min keep the
 ; instruction (fmax/fmin) even with a NaN constant operand, so the result is
 ; the instruction's canonical NaN rather than a folded operand.
 
@@ -84,14 +84,7 @@ define i16 @f16altmin(i16 %a, i16 %b) {
 define i16 @f16altsqrt(i16 %a) {
 ; CHECK-LABEL: f16altsqrt:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    lui a1, 8
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    fsqrt.s a0, a0
-; CHECK-NEXT:    slli a2, a0, 15
-; CHECK-NEXT:    srli a2, a2, 31
-; CHECK-NEXT:    add a0, a2, a0
-; CHECK-NEXT:    addi a1, a1, -1
-; CHECK-NEXT:    p.addun a0, a0, a1, 16
+; CHECK-NEXT:    fsqrt.ah a0, a0
 ; CHECK-NEXT:    ret
   %r = call i16 @llvm.riscv.pulp.f16altsqrt(i16 %a)
   ret i16 %r
@@ -136,21 +129,7 @@ define i32 @f16altmin2(i32 %a, i32 %b) {
 define i32 @v2hftov2ohf(i32 %a) {
 ; CHECK-LABEL: v2hftov2ohf:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    lui a1, 8
-; CHECK-NEXT:    fcvt.s.h a2, a0
-; CHECK-NEXT:    srli a0, a0, 16
-; CHECK-NEXT:    fcvt.s.h a0, a0
-; CHECK-NEXT:    slli a3, a2, 15
-; CHECK-NEXT:    srli a3, a3, 31
-; CHECK-NEXT:    addi a1, a1, -1
-; CHECK-NEXT:    slli a4, a0, 15
-; CHECK-NEXT:    srli a4, a4, 31
-; CHECK-NEXT:    add a0, a0, a1
-; CHECK-NEXT:    add a2, a3, a2
-; CHECK-NEXT:    add a0, a4, a0
-; CHECK-NEXT:    p.addun a1, a2, a1, 16
-; CHECK-NEXT:    p.bclr a0, a0, 15, 0
-; CHECK-NEXT:    or a0, a1, a0
+; CHECK-NEXT:    vfcvt.ah.h a0, a0
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.v2hftov2ohf(i32 %a)
   ret i32 %r
@@ -159,13 +138,7 @@ define i32 @v2hftov2ohf(i32 %a) {
 define i32 @v2ohftov2hf(i32 %a) {
 ; CHECK-LABEL: v2ohftov2hf:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    p.bclr a1, a0, 15, 0
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    fcvt.h.s a1, a1
-; CHECK-NEXT:    fcvt.h.s a0, a0
-; CHECK-NEXT:    slli a1, a1, 16
-; CHECK-NEXT:    p.exthz a0, a0
-; CHECK-NEXT:    or a0, a0, a1
+; CHECK-NEXT:    vfcvt.h.ah a0, a0
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.v2ohftov2hf(i32 %a)
   ret i32 %r
@@ -176,8 +149,9 @@ define i32 @v2ohftov2hf(i32 %a) {
 define i32 @v2ohftov2hf_nan_const() {
 ; CHECK-LABEL: v2ohftov2hf_nan_const:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    lui a0, 516104
-; CHECK-NEXT:    addi a0, a0, -512
+; CHECK-NEXT:    lui a0, 524280
+; CHECK-NEXT:    addi a0, a0, -127
+; CHECK-NEXT:    vfcvt.h.ah a0, a0
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.v2ohftov2hf(i32 2147450753)
   ret i32 %r

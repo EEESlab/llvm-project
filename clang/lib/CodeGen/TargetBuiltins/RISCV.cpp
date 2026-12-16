@@ -1273,69 +1273,34 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   }
 
   // GAP9 half-precision absolute value (task 20/F041): clear the sign bit of
-  // each 16-bit lane and nothing else (GCC: fabs.h, fabs.ah, vfabs.h,
-  // vfabs.ah; no FP exception, NaN payloads kept).
-  //  - f16abs: generic llvm.fabs.f16, selected as fabs.h (Zhinx).
-  //  - f16abs2: the pair is one 32-bit register; AND it with 0x7fff7fff
-  //    (bits 15 and 31 are the two sign bits). InstCombine may refold this
-  //    into llvm.fabs.f16 on an extracted lane, which is fine (fabs.h).
-  //  - f16altabs, f16altabs2: p.bclr of bit 15 (and of bit 31 for the pair)
-  //    through the Xpulpv bclr intrinsic, which InstCombine cannot see
-  //    through. Never llvm.fabs.bf16 nor a plain AND (InstCombine narrows an
-  //    AND on an extracted lane to i16 and turns it into llvm.fabs.bf16):
-  //    LLVM 20 legalizes a bfloat fabs through float and __truncsfbf2, which
-  //    quiets signalling NaNs and is missing from GAP9's libgcc (fixed
-  //    upstream after LLVM 20 by 11571a005a38).
+  // each 16-bit lane and nothing else (no FP exception, NaN payloads kept).
+  // Generic llvm.fabs, selected as GAP9 GCC's fabs.h, fabs.ah, vfabs.h and
+  // vfabs.ah (fsgnjx with rs1 = rs2).
+  // GAP9 half-precision rounding to int (rintohf2, rdownohf2, rupohf2): the
+  // exact fpext to float, then rintsf2 / rdownsf2 / rupsf2, as GAP9 GCC
+  // (fcvt.s.ah, fcvt.w.s rmm/rdn/rup).
+  // truncf16 / truncf16a: lane 0 of the pair.
   switch (BuiltinID) {
   case RISCV::BI__builtin_pulp_f16abs:
+  case RISCV::BI__builtin_pulp_f16abs2:
+  case RISCV::BI__builtin_pulp_f16altabs:
+  case RISCV::BI__builtin_pulp_f16altabs2:
     return emitBuiltinWithOneOverloadedType<1>(*this, E, Intrinsic::fabs);
-  case RISCV::BI__builtin_pulp_f16abs2: {
-    Value *Pair = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int32Ty);
-    Value *Abs = Builder.CreateAnd(Pair, Builder.getInt32(0x7fff7fff));
-    return Builder.CreateBitCast(Abs, ConvertType(E->getType()));
+  case RISCV::BI__builtin_pulp_rintohf2:
+  case RISCV::BI__builtin_pulp_rdownohf2:
+  case RISCV::BI__builtin_pulp_rupohf2: {
+    Intrinsic::ID ID = BuiltinID == RISCV::BI__builtin_pulp_rintohf2
+                           ? Intrinsic::riscv_pulp_rintsf2
+                       : BuiltinID == RISCV::BI__builtin_pulp_rdownohf2
+                           ? Intrinsic::riscv_pulp_rdownsf2
+                           : Intrinsic::riscv_pulp_rupsf2;
+    Value *F = Builder.CreateFPExt(EmitScalarExpr(E->getArg(0)), FloatTy);
+    return Builder.CreateCall(CGM.getIntrinsic(ID), F);
   }
-  case RISCV::BI__builtin_pulp_f16altabs2: {
-    Function *BClr = CGM.getIntrinsic(Intrinsic::riscv_pulp_bclr);
-    Value *Pair = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int32Ty);
-    Value *Lo = Builder.CreateCall(BClr, {Pair, Builder.getInt32(0xffff7fff)});
-    Value *Abs = Builder.CreateCall(BClr, {Lo, Builder.getInt32(0x7fffffff)});
-    return Builder.CreateBitCast(Abs, ConvertType(E->getType()));
-  }
-  case RISCV::BI__builtin_pulp_f16altabs: {
-    Value *Bits = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int16Ty);
-    Value *Abs = Builder.CreateCall(
-        CGM.getIntrinsic(Intrinsic::riscv_pulp_bclr),
-        {Builder.CreateZExt(Bits, Int32Ty), Builder.getInt32(0xffff7fff)});
-    return Builder.CreateBitCast(Builder.CreateTrunc(Abs, Int16Ty),
-                                 ConvertType(E->getType()));
-  }
-  // GAP9 packed half <-> packed short conversions (task 20/F049): GCC's
-  // vfcvt.x.h, vfcvt.xu.h, vfcvt.h.x, vfcvt.h.xu, per lane, rounding with
-  // frm. Generic IR, so they work before native vfcvt selection exists:
-  //  - to int: llvm.rint (frm; the default environment is round to nearest
-  //    even), then the saturating llvm.fpto[su]i.sat, whose NaN result (0) is
-  //    replaced by the instruction's (32767 / 65535).
-  //  - to half: sitofp / uitofp of the 16-bit lanes.
-  case RISCV::BI__builtin_pulp_v2hftov2hi:
-  case RISCV::BI__builtin_pulp_v2hftov2hi_u: {
-    bool IsSigned = BuiltinID == RISCV::BI__builtin_pulp_v2hftov2hi;
-    Value *X = EmitScalarExpr(E->getArg(0));
-    llvm::Type *ResTy = ConvertType(E->getType());
-    Value *R = Builder.CreateUnaryIntrinsic(Intrinsic::rint, X);
-    Value *Sat = Builder.CreateIntrinsic(
-        IsSigned ? Intrinsic::fptosi_sat : Intrinsic::fptoui_sat,
-        {ResTy, X->getType()}, {R});
-    Value *IsNaN = Builder.CreateFCmpUNO(X, X);
-    Value *NaNRes = llvm::ConstantInt::get(
-        ResTy, IsSigned ? APInt::getSignedMaxValue(16) : APInt::getMaxValue(16));
-    return Builder.CreateSelect(IsNaN, NaNRes, Sat);
-  }
-  case RISCV::BI__builtin_pulp_v2hitov2hf:
-    return Builder.CreateSIToFP(EmitScalarExpr(E->getArg(0)),
-                                ConvertType(E->getType()));
-  case RISCV::BI__builtin_pulp_v2hitov2hf_u:
-    return Builder.CreateUIToFP(EmitScalarExpr(E->getArg(0)),
-                                ConvertType(E->getType()));
+  case RISCV::BI__builtin_pulp_truncf16:
+  case RISCV::BI__builtin_pulp_truncf16a:
+    return Builder.CreateExtractElement(EmitScalarExpr(E->getArg(0)),
+                                        uint64_t(0));
   default:
     break;
   }
