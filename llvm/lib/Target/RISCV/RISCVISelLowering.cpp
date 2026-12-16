@@ -12633,10 +12633,14 @@ static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
 // fmax/fmin instruction), not the generic fmaximumnum/fminimumnum: the DAG
 // combiner folds fmaximumnum(X, NaN constant) to X, which returns a NaN X
 // unchanged where the instruction returns the canonical NaN. The backend has
-// no bfloat16 or packed half-precision instructions yet, so:
+// bfloat16 or packed half-precision instructions only with Xpulpf16alt and
+// Xpulpfvec, so:
 //  - float16 scalars (f16): fmax.h/fmin.h/fsqrt.h.
-//  - packed pairs (i32, lane 0 in bits 15:0): one scalar operation per lane.
-//  - bfloat16 (i16 bits): the operation on f32, with integer operations and
+//  - max/min of bfloat16 with Xpulpf16alt: fmax.ah/fmin.ah, and of packed
+//    pairs with Xpulpfvec: vfmax/vfmin (.h, .ah).
+//  - other packed pairs (i32, lane 0 in bits 15:0): one scalar operation per
+//    lane.
+//  - other bfloat16 (i16 bits): the operation on f32, with integer operations and
 //    no bf16 node, because a bf16 node is rounded back from f32 through the
 //    libcall __truncsfbf2, which GAP9's libgcc does not have. A bfloat16 in
 //    the high half of an f32 is that value as an f32 (exact). fmax.s/fmin.s
@@ -12647,6 +12651,7 @@ static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
 //    which that rounding keeps.
 static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
   SDLoc DL(N);
+  const auto &Subtarget = DAG.getSubtarget<RISCVSubtarget>();
   EVT VT = N->getValueType(0);
   unsigned IntNo = N->getConstantOperandVal(0);
   auto C = [&](uint32_t V) { return DAG.getConstant(V, DL, MVT::i32); };
@@ -12681,6 +12686,12 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
                        DAG.getNode(ISD::AND, DL, MVT::i32, L, C(0xffff)),
                        DAG.getNode(ISD::SHL, DL, MVT::i32, H, C(16)));
   };
+  // Opc on the two lanes of the i32 X and Y at once, as the packed VecVT.
+  auto PackedOp = [&](unsigned Opc, MVT VecVT, SDValue X, SDValue Y) {
+    return DAG.getBitcast(MVT::i32,
+                          DAG.getNode(Opc, DL, VecVT, DAG.getBitcast(VecVT, X),
+                                      DAG.getBitcast(VecVT, Y)));
+  };
   // f32 -> bfloat16 bits (bits 15:0, upper bits zero), round to nearest,
   // ties to even.
   auto RoundToBf16 = [&](SDValue F) {
@@ -12709,6 +12720,9 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
     unsigned Opc = IntNo == Intrinsic::riscv_pulp_f16max2 ? RISCVISD::FMAX
                                                           : RISCVISD::FMIN;
     SDValue X = Arg(1), Y = Arg(2);
+    // Xpulpfvec: vfmax.h/vfmin.h, both lanes in one instruction.
+    if (Subtarget.hasPULPV2F16())
+      return Ret(PackedOp(Opc, MVT::v2f16, X, Y));
     return Ret(PackHalves(
         DAG.getNode(Opc, DL, MVT::f16, HalfLane(X, 0), HalfLane(Y, 0)),
         DAG.getNode(Opc, DL, MVT::f16, HalfLane(X, 1), HalfLane(Y, 1))));
@@ -12722,6 +12736,19 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
                        ? RISCVISD::FMAX
                        : RISCVISD::FMIN;
     SDValue X = Arg(1), Y = Arg(2);
+    // Xpulpf16alt: fmax.ah/fmin.ah on the bfloat16 itself, and with Xpulpfvec
+    // vfmax.ah/vfmin.ah for the pairs, as GAP9 GCC. Same results as the f32
+    // form below (one of the inputs, or the canonical NaN 0x7fc0).
+    if (IntNo == Intrinsic::riscv_pulp_f16altmax2 ||
+        IntNo == Intrinsic::riscv_pulp_f16altmin2) {
+      if (Subtarget.hasPULPV2BF16())
+        return Ret(PackedOp(Opc, MVT::v2bf16, X, Y));
+    } else if (Subtarget.hasVendorXpulpf16alt()) {
+      SDValue R = DAG.getNode(Opc, DL, MVT::bf16,
+                              DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::bf16, X),
+                              DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::bf16, Y));
+      return Ret(DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, MVT::i32, R));
+    }
     SDValue R0 = DAG.getBitcast(
         MVT::i32,
         DAG.getNode(Opc, DL, MVT::f32, Bf16Lane(X, 0), Bf16Lane(Y, 0)));
