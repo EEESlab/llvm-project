@@ -15,6 +15,8 @@ define dso_local i32 @sum_rows(ptr nofree noundef readonly captures(none) %0, i3
 ; CHECK-NEXT:    mv a3, a0
 ; CHECK-NEXT:    li a0, 0
 ; CHECK-NEXT:    slli a1, a1, 2
+; CHECK-NEXT:    .p2align 2
+; CHECK-NEXT:  # %bb.6: # %.preheader
 ; CHECK-NEXT:    lp.setup x0, a2, .LBB0_5
 ; CHECK-NEXT:  .LBB0_2: # Block address taken
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1

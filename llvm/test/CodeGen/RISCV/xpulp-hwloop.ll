@@ -7,8 +7,8 @@
 
 ; 1x foor loop, induction variable = 0..n-1
 ; CHECK-LABEL: for_1x
-; CHECK-NOT: .p2align	2
-; CHECK:    		 lp.setup	x0, {{[ats][0-9]+}}, [[LABEL:\.LBB.+]]
+; CHECK:         .p2align	2
+; CHECK-NEXT:		 lp.setup	x0, {{[ats][0-9]+}}, [[LABEL:\.LBB.+]]
 ; CHECK:				 p.lw	[[VALUE:[ats][0-9]+]], 4([[DATA:[ats][0-9]+]]!)
 ; CHECK-NEXT:  [[LABEL]]:
 ; CHECK:         add	[[ACCUMULATOR:[ats][0-9]+]], [[ACCUMULATOR]], [[VALUE]]
@@ -35,8 +35,8 @@ for.body:
 ; 1x foor loop, induction variable = n-1..0
 ; FIXME: no post-decrement load
 ; CHECK-LABEL:  for_1x_reverse:
-; CHECK-NOT: .p2align	2
-; CHECK:         lp.setup	x0, {{[ats][0-9]+}}, [[LABEL:\.LBB.+]]
+; CHECK:          .p2align	2
+; CHECK-NEXT:     lp.setup	x0, {{[ats][0-9]+}}, [[LABEL:\.LBB.+]]
 ; CHECK-NEXT:   {{\.LBB.+}}:
 ; CHECK-NEXT:     lw	[[VALUE:[ats][0-9]+]], 0([[DATA:[ats][0-9]+]])
 ; CHECK-NEXT:     addi	[[DATA]], [[DATA]], -4
@@ -65,12 +65,12 @@ for.body:
 ; 2x foor loop nest, induction variables = 0..n-1
 ; FIXME: post-increment load for both DATAA and DATAB pointers
 ; CHECK-LABEL:  for_2x:
-; CHECK-NOT: .p2align	2
-; CHECK:         lp.setup	x1, a2, [[A_LABEL:\.LBB.+]]
+; CHECK:          .p2align	2
+; CHECK-NEXT:     lp.setup	x1, a2, [[A_LABEL:\.LBB.+]]
 ; CHECK-NEXT:   {{\.LBB.+}}
 ; CHECK:          lw	[[VALUE_A:[ats][0-9]+]], 0({{[ats][0-9]+}})
-; CHECK-NOT: .p2align	2
-; CHECK:         lp.setup	x0, {{[ats][0-9]+}}, [[B_LABEL:\.LBB.+]]
+; CHECK:          .p2align	2
+; CHECK-NEXT:     lp.setup	x0, {{[ats][0-9]+}}, [[B_LABEL:\.LBB.+]]
 ; CHECK-NEXT:   {{\.LBB.+}}
 ; CHECK-NEXT:     p.lw	[[DATA_B:[ats][0-9]+]], 4({{[ats][0-9]+}}!)
 ; CHECK-NEXT:     add	[[ACCUMULATOR:[ats][0-9]+]], [[ACCUMULATOR]], [[VALUE_A]]
@@ -161,10 +161,10 @@ for.cond.cleanup:                                 ; preds = %for.cond2.for.cond.
 ; FIXME post-increment loads are emitted only for inner loop
 ; CHECK-LABEL:	for_3x:
 ; CHECK:			blez	{{[ats][0-9]+}}, [[A_LABEL:\.LBB.+]]
-; CHECK-NOT: .p2align	2
+; CHECK:			.p2align	2
 ; CHECK:			lp.setup	x1, {{[ats][0-9]+}}, [[B_LABEL:\.LBB.+]]
 ; CHECK:			lw	{{[ats][0-9]+}}, 0({{[ats][0-9]+}})
-; CHECK-NOT: .p2align	2
+; CHECK:			.p2align	2
 ; CHECK:			lp.setup	x0, {{[ats][0-9]+}}, [[C_LABEL:\.LBB.+]]
 ; CHECK:			p.lw	{{[ats][0-9]+}}, 4({{[ats][0-9]+}}!)
 ; CHECK:		[[C_LABEL]]:
@@ -226,7 +226,7 @@ for.cond.cleanup:                                 ; preds = %for.cond1.for.cond.
 ; CHECK:			lw	{{[ats][0-9]+}}, 0({{[ats][0-9]+}})
 ; CHECK:		[[B_LABEL:\.LBB.+]]:
 ; CHECK:			lw	{{[ats][0-9]+}}, 0({{[ats][0-9]+}})
-; CHECK-NOT: .p2align	2
+; CHECK:			.p2align	2
 ; CHECK:			lp.setup	x0, {{[ats][0-9]+}}, [[C_LABEL:\.LBB.+]]
 ; CHECK:			lw	{{[ats][0-9]+}}, 0({{[ats][0-9]+}})
 ; CHECK:		[[C_LABEL]]:
