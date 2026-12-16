@@ -121,7 +121,14 @@ public:
     return ST->hasVInstructions() &&
            (ST->getRealMinVLen() >= RISCV::RVVBitsPerBlock);
   }
-  bool enableOrderedReductions() const override { return true; }
+  // An in-order FP reduction in a GPR vector (vectorizeInGPRs) is a vector
+  // fmul and one scalar fadd per lane: it takes the multiply out of the
+  // fadd, which loses the fma that contraction forms in the scalar loop
+  // (Acc += x*y is one fmadd per element, rounded once) and is no faster.
+  // The loop keeps its scalar fmadds. RVV has vfredosum.
+  bool enableOrderedReductions() const override {
+    return ST->hasVInstructions() || !vectorizeInGPRs();
+  }
   bool enableScalableVectorization() const override {
     return ST->hasVInstructions();
   }
