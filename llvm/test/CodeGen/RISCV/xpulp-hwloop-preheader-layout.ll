@@ -37,7 +37,12 @@ define i32 @kern(i32 %n, i1 %tobool.not.us) #0 {
 ; CHECK-NEXT:    # in Loop: Header=BB0_5 Depth=2
 ; CHECK-NEXT:    li a4, 0
 ; CHECK-NEXT:    mv a5, a0
-; CHECK-NEXT:    lp.setup x0, a0, .LBB0_8
+; CHECK-NEXT:    .p2align 2
+; CHECK-NEXT:  # %bb.9: # %for.body21.us.preheader
+; CHECK-NEXT:    # in Loop: Header=BB0_5 Depth=2
+; CHECK-NEXT:    lp.setup x0, a0, .LBB0_7
+; CHECK-NEXT:  .LBB0_8: # in Loop: Header=BB0_5 Depth=2
+; CHECK-NEXT:    nop
 ; CHECK-NEXT:  .LBB0_3: # Block address taken
 ; CHECK-NEXT:    # %for.body21.us
 ; CHECK-NEXT:    # Parent Loop BB0_1 Depth=1
@@ -47,9 +52,6 @@ define i32 @kern(i32 %n, i1 %tobool.not.us) #0 {
 ; CHECK-NEXT:  .LBB0_7: # in Loop: Header=BB0_3 Depth=3
 ; CHECK-NEXT:    # Label of block must be emitted
 ; CHECK-NEXT:    addi a4, a4, 1
-; CHECK-NEXT:  .LBB0_8: # in Loop: Header=BB0_3 Depth=3
-; CHECK-NEXT:    # Label of block must be emitted
-; CHECK-NEXT:    nop
 ; CHECK-NEXT:  # %bb.4: # %for.cond.cleanup20.us
 ; CHECK-NEXT:    # in Loop: Header=BB0_5 Depth=2
 ; CHECK-NEXT:    li a4, 0

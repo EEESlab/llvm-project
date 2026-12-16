@@ -27,6 +27,18 @@ using namespace llvm;
 
 #define DEBUG_TYPE "hwloopsfixup"
 
+// Off by default (the original layout). On: lay out short hardware loops as
+// GAP9 GCC does: a body of one instruction is padded with one NOP after it,
+// which becomes the loop end (body; nop), instead of NOPs after the setup
+// (c.nop; c.nop; body), and the lp.setup block is not aligned to 4 bytes
+// (GCC aligns neither the setup nor the loop start). Also counts the size
+// increase of the lp.starti/endi/counti expansion in bytes.
+static cl::opt<bool> HwLoopGCCLayout(
+    "pulp-hwloop-gcc-layout",
+    cl::desc("Pad short PULP hardware loops after their last instruction and "
+             "do not align lp.setup, as GAP9 GCC (default off)"),
+    cl::init(false), cl::Hidden);
+
 static cl::opt<signed> MaxLoopRangeImm(
     "pulp-loop-range-immediate", cl::Hidden, cl::init(50),
     cl::desc("Restrict range of lp.setupi to N instructions."));
@@ -167,9 +179,29 @@ bool PULPFixupHwLoops::runOnMachineFunction(MachineFunction &MF) {
   bool fixedLatch = fixupLoopLatch(MF);
   bool fixedInstr = fixupLoopInstrs(MF);
 
-  // The loop setup is not aligned: GAP9 needs no alignment of lp.setup or of
-  // the loop start (GAP9 GCC aligns neither), and aligning it executed a
-  // c.nop on every entry into the loop that falls through to it.
+  // Without -pulp-hwloop-gcc-layout the loop setup gets a block of its own,
+  // aligned to 4 bytes (on entry into a loop that falls through to it this
+  // can execute a c.nop; GAP9 GCC aligns neither the setup nor the loop start).
+  // TODO Move to own function
+  if (!HwLoopGCCLayout) {
+    for (MachineBasicBlock &MBB : MF) {
+      unsigned instrs = 0;
+      for (MachineInstr &MI : MBB) {
+        instrs++;
+        // If this is a loop instruction that has not been moved to a dedicated
+        // block (for alignment of that block), then split and align it.
+        if (isHardwareLoop(MI) && instrs > 1) {
+          MachineBasicBlock *New = splitMBBAt(&MBB, MI);
+          if (New == &MBB) {
+            // Nothing changed
+            continue;
+          }
+          New->setAlignment(Align(4));
+          break;
+        }
+      }
+    }
+  }
 
   return removedLoops || fixedLayout || fixedPreHd || fixedLatch || fixedInstr;
 }
@@ -934,7 +966,42 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
           errs().resetColor();
           abort();
         }
-        if (LoopLen < 4) {
+        if (LoopLen < 4 && !HwLoopGCCLayout) {
+          // Loop length is too small (must be at least two instructions): Fill
+          // up with nops.
+          // The nops go right after the setup, where the loop starts. The
+          // setup is a terminator and a block may not continue after its
+          // terminators (the machine verifier rejects it), so when the setup
+          // ends its block, put the nops in a block of their own between it
+          // and the block it falls into. Not at the start of that block:
+          // other blocks may jump to its label and must still skip the nops.
+          // The instructions and their addresses are the same as with the
+          // nops in the setup's block.
+          MachineBasicBlock *PadMBB = &MBB;
+          MachineBasicBlock::iterator PadPt = inspt;
+          MachineBasicBlock *Next = MBB.getNextNode();
+          if (inspt == MBB.end() && Next && MBB.isSuccessor(Next)) {
+            PadMBB = MF.CreateMachineBasicBlock();
+            MF.insert(Next->getIterator(), PadMBB);
+            MBB.replaceSuccessor(Next, PadMBB);
+            PadMBB->addSuccessor(Next);
+            PadPt = PadMBB->end();
+          }
+          while (LoopLen < 4) {
+            MachineInstrBuilder NOP = BuildMI(*PadMBB, PadPt, DL,
+                                              RII->get(RISCV::ADDI));
+            NOP.addReg(RISCV::X0, RegState::Define);
+            NOP.addReg(RISCV::X0);
+            NOP.addImm(0);
+            LoopLen += getMISize(*NOP.getInstr());
+            offsetIncrease += getMISize(*NOP.getInstr());
+          }
+          if (PadMBB != &MBB) {
+            LivePhysRegs LiveRegs;
+            computeAndAddLiveIns(LiveRegs, *PadMBB);
+          }
+        }
+        if (LoopLen < 4 && HwLoopGCCLayout) {
           // Loop length is too small (the end must be at least 4 bytes after
           // the start: two instructions). Pad as GAP9 GCC does: NOPs after
           // the last instruction, the last NOP being the new loop end, so a
@@ -983,6 +1050,10 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
         // If the changes to the loop instructions caused the length of the
         // basic block to increase, update the data structure to match.
         MII = inspt;
+        // Without -pulp-hwloop-gcc-layout the increase counts as at most one
+        // byte, as when it was held in a bool (the original layout).
+        if (!HwLoopGCCLayout)
+          offsetIncrease = offsetIncrease != 0;
         if (offsetIncrease > 0) {
           bool hasSeenOurselves = false;
           for (const MachineBasicBlock &otherBlock : MF) {
