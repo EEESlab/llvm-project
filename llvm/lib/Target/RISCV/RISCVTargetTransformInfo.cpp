@@ -70,22 +70,22 @@ static cl::opt<bool> EnableOrLikeSelectOpt("enable-riscv-or-like-select",
 // vfmul.h / cv.vfmul.h of two lanes. A loop is vectorized when the cost
 // model finds it cheaper (it then has run-time checks and a scalar
 // remainder loop); an operation that has no GPR vector form (i32 or f32
-// lanes) is not vectorized. On by default; =false keeps the scalar code
-// (the explicit vector types and builtins still give the SIMD
-// instructions).
+// lanes) is not vectorized. Off by default (opt-in): the scalar code is
+// kept, and the explicit vector types and builtins still give the SIMD
+// instructions.
 cl::opt<bool> llvm::EnableXCVPackedFPVectorize(
     "riscv-xcv-packed-fp-vectorize",
     cl::desc("Auto-vectorize into 32-bit vectors held in a GPR on CORE-V "
              "cores with packed FP (XCVhv <2 x half>, XCVbfv <2 x bfloat>; "
-             "with XCVsimd also v4i8, v2i16), e.g. CV32E40P (default on)"),
-    cl::init(true), cl::Hidden);
+             "with XCVsimd also v4i8, v2i16), e.g. CV32E40P (default off)"),
+    cl::init(false), cl::Hidden);
 
 cl::opt<bool> llvm::EnablePULPVectorize(
     "riscv-pulp-vectorize",
     cl::desc("Auto-vectorize into 32-bit vectors held in a GPR on PULP "
              "cores, GAP9 and Ri5ky (v4i8, v2i16; GAP9 also v2f16, v2bf16) "
-             "(default on)"),
-    cl::init(true), cl::Hidden);
+             "(default off)"),
+    cl::init(false), cl::Hidden);
 
 /// True if \p Ty is a fixed vector that type legalization turns into v2f16
 /// or v2bf16 pieces held in GPRs (CORE-V Xcvhv, XCVbfv).
@@ -563,7 +563,7 @@ RISCVTTIImpl::getRegisterBitWidth(TargetTransformInfo::RegisterKind K) const {
   case TargetTransformInfo::RGK_FixedWidthVector:
     // CORE-V (Xcvhv, XCVbfv, XCVsimd) and PULP: a GPR holds a v4i8, v2i16,
     // v2f16 or v2bf16 (-riscv-xcv-packed-fp-vectorize, -riscv-pulp-vectorize,
-    // on by default). Vectors of the other element types have no valid cost
+    // off by default). Vectors of the other element types have no valid cost
     // (isNonGPRVectorCost).
     if (vectorizeInGPRs())
       return TypeSize::getFixed(32);
