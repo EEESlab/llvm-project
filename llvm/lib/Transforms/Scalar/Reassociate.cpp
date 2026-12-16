@@ -77,6 +77,17 @@ static cl::opt<bool>
                             "when exposing CSE opportunities"),
                    cl::init(true), cl::Hidden);
 
+// Off by default: canonicalizing the operands of an fadd of two contractable
+// fmuls is exact, but it decides which fmul the backend fuses into the fma.
+// Turning this on keeps the source order, so the first fmul is fused as GCC
+// does (used for GCC bit-exactness on GAP9).
+static cl::opt<bool> KeepContractFAddOrder(
+    DEBUG_TYPE "-keep-contract-fadd-order",
+    cl::desc("Do not commute the operands of a contractable, non-reassociable "
+             "fadd of two contractable fmuls, to keep which fmul is fused "
+             "into an fma (default off)"),
+    cl::init(false), cl::Hidden);
+
 #ifndef NDEBUG
 /// Print out the expression identified in the Ops list.
 static void PrintOps(Instruction *I, const SmallVectorImpl<ValueEntry> &Ops) {
@@ -156,6 +167,23 @@ XorOpnd::XorOpnd(Value *V) {
 static bool hasFPAssociativeFlags(Instruction *I) {
   assert(I && isa<FPMathOperator>(I) && "Should only check FP ops");
   return I->hasAllowReassoc() && I->hasNoSignedZeros();
+}
+
+/// Return true if I is an fadd that may be contracted but not reassociated,
+/// of two fmuls that may be contracted: (a*b) + (c*d). The order of its
+/// operands decides which fmul the backend fuses into an fma: the first,
+/// fma(a, b, c*d), as GCC does. Commuting the operands would fuse the other
+/// one, which rounds differently, so with -reassociate-keep-contract-fadd-order
+/// the source order is kept.
+static bool isOrderSensitiveContractableFAdd(Instruction *I) {
+  if (!KeepContractFAddOrder || I->getOpcode() != Instruction::FAdd || !I->hasAllowContract() ||
+      hasFPAssociativeFlags(I))
+    return false;
+  return all_of(I->operands(), [](Value *Op) {
+    auto *Mul = dyn_cast<Instruction>(Op);
+    return Mul && Mul->getOpcode() == Instruction::FMul &&
+           Mul->hasAllowContract();
+  });
 }
 
 /// Return true if V is an instruction of the specified opcode and if it
@@ -2159,7 +2187,7 @@ void ReassociatePass::OptimizeInst(Instruction *I) {
   // Commute binary operators, to canonicalize the order of their operands.
   // This can potentially expose more CSE opportunities, and makes writing other
   // transformations simpler.
-  if (I->isCommutative())
+  if (I->isCommutative() && !isOrderSensitiveContractableFAdd(I))
     canonicalizeOperands(I);
 
   // Canonicalize negative constants out of expressions.
