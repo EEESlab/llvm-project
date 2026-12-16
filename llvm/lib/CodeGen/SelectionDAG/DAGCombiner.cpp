@@ -21098,9 +21098,13 @@ bool DAGCombiner::CombineToPreIndexedLoadStore(SDNode *N) {
 
 /// Post-increment is profitable even reusing the same base
 static bool isPostIncRelaxed(const SelectionDAG &DAG) {
-  /// CORE-V XCVmem (RV32 only)
-  return DAG.getTarget().getTargetTriple().isRISCV32() &&
-         DAG.getSubtarget().checkFeatures("+xcvmem");
+  /// CORE-V XCVmem and PULPv2 (GAP9) post-increment loads/stores (RV32 only):
+  /// in "x = p[-1]; y = *p; p += s" GAP9 GCC also post-increments the second
+  /// access and keeps reading the first one from the old base.
+  if (!DAG.getTarget().getTargetTriple().isRISCV32())
+    return false;
+  const TargetSubtargetInfo &STI = DAG.getSubtarget();
+  return STI.checkFeatures("+xcvmem") || STI.checkFeatures("+xpulpv");
 }
 
 /// With the post increment relaxation, other loads/stores may still address
