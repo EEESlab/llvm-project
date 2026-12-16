@@ -66,10 +66,7 @@ define half @f16max_nan_const(half %a) {
 define i16 @f16altmax(i16 %a, i16 %b) {
 ; CHECK-LABEL: f16altmax:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    slli a1, a1, 16
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    fmax.s a0, a0, a1
-; CHECK-NEXT:    srli a0, a0, 16
+; CHECK-NEXT:    fmax.ah a0, a0, a1
 ; CHECK-NEXT:    ret
   %r = call i16 @llvm.riscv.pulp.f16altmax(i16 %a, i16 %b)
   ret i16 %r
@@ -78,10 +75,7 @@ define i16 @f16altmax(i16 %a, i16 %b) {
 define i16 @f16altmin(i16 %a, i16 %b) {
 ; CHECK-LABEL: f16altmin:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    slli a1, a1, 16
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    fmin.s a0, a0, a1
-; CHECK-NEXT:    srli a0, a0, 16
+; CHECK-NEXT:    fmin.ah a0, a0, a1
 ; CHECK-NEXT:    ret
   %r = call i16 @llvm.riscv.pulp.f16altmin(i16 %a, i16 %b)
   ret i16 %r
@@ -106,13 +100,7 @@ define i16 @f16altsqrt(i16 %a) {
 define i32 @f16max2(i32 %a, i32 %b) {
 ; CHECK-LABEL: f16max2:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    fmax.h a2, a0, a1
-; CHECK-NEXT:    srli a1, a1, 16
-; CHECK-NEXT:    srli a0, a0, 16
-; CHECK-NEXT:    fmax.h a0, a0, a1
-; CHECK-NEXT:    p.exthz a1, a2
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    or a0, a1, a0
+; CHECK-NEXT:    vfmax.h a0, a0, a1
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.f16max2(i32 %a, i32 %b)
   ret i32 %r
@@ -121,13 +109,7 @@ define i32 @f16max2(i32 %a, i32 %b) {
 define i32 @f16min2(i32 %a, i32 %b) {
 ; CHECK-LABEL: f16min2:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    fmin.h a2, a0, a1
-; CHECK-NEXT:    srli a1, a1, 16
-; CHECK-NEXT:    srli a0, a0, 16
-; CHECK-NEXT:    fmin.h a0, a0, a1
-; CHECK-NEXT:    p.exthz a1, a2
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    or a0, a1, a0
+; CHECK-NEXT:    vfmin.h a0, a0, a1
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.f16min2(i32 %a, i32 %b)
   ret i32 %r
@@ -136,15 +118,7 @@ define i32 @f16min2(i32 %a, i32 %b) {
 define i32 @f16altmax2(i32 %a, i32 %b) {
 ; CHECK-LABEL: f16altmax2:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    p.bclr a2, a1, 15, 0
-; CHECK-NEXT:    p.bclr a3, a0, 15, 0
-; CHECK-NEXT:    slli a1, a1, 16
-; CHECK-NEXT:    fmax.s a2, a3, a2
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    fmax.s a0, a0, a1
-; CHECK-NEXT:    p.bclr a1, a2, 15, 0
-; CHECK-NEXT:    srli a0, a0, 16
-; CHECK-NEXT:    or a0, a0, a1
+; CHECK-NEXT:    vfmax.ah a0, a0, a1
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.f16altmax2(i32 %a, i32 %b)
   ret i32 %r
@@ -153,15 +127,7 @@ define i32 @f16altmax2(i32 %a, i32 %b) {
 define i32 @f16altmin2(i32 %a, i32 %b) {
 ; CHECK-LABEL: f16altmin2:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    p.bclr a2, a1, 15, 0
-; CHECK-NEXT:    p.bclr a3, a0, 15, 0
-; CHECK-NEXT:    slli a1, a1, 16
-; CHECK-NEXT:    fmin.s a2, a3, a2
-; CHECK-NEXT:    slli a0, a0, 16
-; CHECK-NEXT:    fmin.s a0, a0, a1
-; CHECK-NEXT:    p.bclr a1, a2, 15, 0
-; CHECK-NEXT:    srli a0, a0, 16
-; CHECK-NEXT:    or a0, a0, a1
+; CHECK-NEXT:    vfmin.ah a0, a0, a1
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.f16altmin2(i32 %a, i32 %b)
   ret i32 %r
@@ -226,16 +192,8 @@ define i32 @f16altmax2_loop(ptr %p, i32 %n) {
 ; CHECK-NEXT:  .LBB14_1: # %loop
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
 ; CHECK-NEXT:    p.lw a3, 4(a0!)
-; CHECK-NEXT:    p.bclr a4, a2, 15, 0
-; CHECK-NEXT:    slli a2, a2, 16
-; CHECK-NEXT:    p.bclr a5, a3, 15, 0
-; CHECK-NEXT:    slli a3, a3, 16
-; CHECK-NEXT:    fmax.s a4, a4, a5
-; CHECK-NEXT:    fmax.s a2, a2, a3
-; CHECK-NEXT:    p.bclr a3, a4, 15, 0
-; CHECK-NEXT:    srli a2, a2, 16
 ; CHECK-NEXT:    addi a1, a1, -1
-; CHECK-NEXT:    or a2, a2, a3
+; CHECK-NEXT:    vfmax.ah a2, a2, a3
 ; CHECK-NEXT:    bnez a1, .LBB14_1
 ; CHECK-NEXT:  # %bb.2: # %exit
 ; CHECK-NEXT:    mv a0, a2

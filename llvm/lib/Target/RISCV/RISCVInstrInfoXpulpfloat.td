@@ -492,6 +492,9 @@ multiclass XpulpVFPats<ValueType VT, RegisterClass RC, DAGOperand ScalarOp,
   def : Pat<(VT (any_fma RC:$rs1, RC:$rs2, RC:$rd)), (Mac $rd, $rs1, $rs2)>;
   def : Pat<(VT (fminnum RC:$rs1, RC:$rs2)), (Min $rs1, $rs2)>;
   def : Pat<(VT (fmaxnum RC:$rs1, RC:$rs2)), (Max $rs1, $rs2)>;
+  // The max/min builtins (lowerPULPFP16Intrinsic).
+  def : Pat<(VT (riscv_fmin RC:$rs1, RC:$rs2)), (Min $rs1, $rs2)>;
+  def : Pat<(VT (riscv_fmax RC:$rs1, RC:$rs2)), (Max $rs1, $rs2)>;
   def : Pat<(VT (fneg RC:$rs1)), (SgnJN $rs1, $rs1)>;
   def : Pat<(VT (fabs RC:$rs1)), (SgnJX $rs1, $rs1)>;
   def : Pat<(VT (fcopysign RC:$rs1, (VT RC:$rs2))), (SgnJ $rs1, $rs2)>;
