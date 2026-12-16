@@ -4,11 +4,12 @@
 ; RUN: opt -passes=loop-vectorize -mtriple=riscv32 -mattr=+m,+c,+xgap,+xpulpv \
 ; RUN:   -riscv-pulp-vectorize -S < %s | FileCheck %s
 ; RUN: opt -passes=loop-vectorize -mtriple=riscv32 -mattr=+m,+c,+xgap,+xpulpv \
-; RUN:   -riscv-pulp-vectorize=false -S < %s | FileCheck %s --check-prefix=NOVEC
+; RUN:   -S < %s | FileCheck %s --check-prefix=NOVEC
 
 ; A dot product of i16 arrays into an i32: vectorized by the i16 loads (two
 ; lanes, a GPR), with the reduction in the loop, which is a pv.sdotsp.h /
-; cv.sdotsp.h per iteration. -riscv-pulp-vectorize=false: not vectorized.
+; cv.sdotsp.h per iteration. Without -riscv-pulp-vectorize (the default): not
+; vectorized.
 
 ; CHECK-LABEL: @dot(
 ; CHECK:       vector.body:

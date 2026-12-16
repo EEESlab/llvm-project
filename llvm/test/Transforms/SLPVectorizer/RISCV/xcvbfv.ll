@@ -1,7 +1,7 @@
 ; RUN: opt -passes=slp-vectorizer -mtriple=riscv32 -mattr=+m,+xcvbfv,+xcvsimd \
 ; RUN:   -riscv-xcv-packed-fp-vectorize -S < %s | FileCheck %s --check-prefix=VEC
 ; RUN: opt -passes=slp-vectorizer -mtriple=riscv32 -mattr=+m,+xcvbfv,+xcvsimd \
-; RUN:   -riscv-xcv-packed-fp-vectorize=false -S < %s | FileCheck %s --check-prefix=NOVEC
+; RUN:   -S < %s | FileCheck %s --check-prefix=NOVEC
 
 ; CORE-V XCVbfv: two adjacent bfloat16 FMAs become one <2 x bfloat>
 ; operation when the vectorizers may form 32-bit GPR vectors.
