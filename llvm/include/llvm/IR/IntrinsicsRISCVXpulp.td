@@ -246,11 +246,27 @@ let TargetPrefix = "riscv" in {
                       [IntrReadMem, ReadOnly<ArgIndex<0>>,
                       NoCapture<ArgIndex<0>>]>;
 
-  defm OffsetedRead : PulpReadMemIntrinsic;
-  defm OffsetedReadHalf : PulpReadMemIntrinsic;
-  defm OffsetedReadByte : PulpReadMemIntrinsic;
   defm read_base_off : PulpReadMemIntrinsic;
-  defm read_base_off_v : PulpReadMemIntrinsic;
+
+  // No ClangBuiltin: clang emits __builtin_pulp_OffsetedRead{,Half,Byte} and
+  // read_base_off_v as volatile loads (see EmitRISCVBuiltinExpr), as GAP9 GCC
+  // does (read_base_off is not volatile in GCC either and keeps its mapping).
+  // They are PMSIS GAP_READ/PMU_READ, the accessors of memory-mapped
+  // peripheral registers, polled in busy-wait loops (e.g. the PICL access of
+  // pi_pmu_voltage_set). These intrinsics only read memory, so LICM hoists
+  // them out of a loop that writes nothing and the poll never ends on
+  // silicon.
+  multiclass PulpVolatileReadMemIntrinsic {
+    def int_riscv_pulp_ #NAME
+        : Intrinsic<[llvm_i32_ty], [llvm_ptr_ty, llvm_i32_ty],
+                    [IntrReadMem, ReadOnly<ArgIndex<0>>,
+                     NoCapture<ArgIndex<0>>]>;
+  }
+
+  defm OffsetedRead : PulpVolatileReadMemIntrinsic;
+  defm OffsetedReadHalf : PulpVolatileReadMemIntrinsic;
+  defm OffsetedReadByte : PulpVolatileReadMemIntrinsic;
+  defm read_base_off_v : PulpVolatileReadMemIntrinsic;
 
   // No ClangBuiltin: clang emits __builtin_pulp_OffsetedWrite{,Half,Byte},
   // write_base_off{,_v} and OffsetedWritePtr as volatile stores (see
