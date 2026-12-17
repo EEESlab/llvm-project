@@ -1272,6 +1272,41 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
     }
   }
 
+  // PULP/GAP9 offset loads (PMSIS GAP_READ, PMU_READ): base, byte offset.
+  // They read memory-mapped peripheral registers, often in a busy-wait loop,
+  // so like GAP9 GCC every call is one load that is never hoisted, merged or
+  // removed: a volatile load at base + offset (lw/lh/lb), the half and byte
+  // ones sign-extended as lh/lb. The llvm.riscv.pulp.* read intrinsics only
+  // read memory, and LICM hoists one out of a loop that writes nothing (the
+  // PICL poll of pi_pmu_voltage_set then spins forever on silicon).
+  // read_base_off is not volatile in GCC either and stays an intrinsic.
+  {
+    llvm::Type *LoadTy = nullptr;
+    switch (BuiltinID) {
+    case RISCV::BI__builtin_pulp_OffsetedRead:
+    case RISCV::BI__builtin_pulp_read_base_off_v:
+      LoadTy = Int32Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedReadHalf:
+      LoadTy = Int16Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedReadByte:
+      LoadTy = Int8Ty;
+      break;
+    default:
+      break;
+    }
+    if (LoadTy) {
+      Value *Base = EmitScalarExpr(E->getArg(0));
+      Value *Off = EmitScalarExpr(E->getArg(1));
+      Value *Addr = Builder.CreateGEP(Int8Ty, Base, Off);
+      Value *Val = Builder.CreateAlignedLoad(
+          LoadTy, Addr, CGM.getDataLayout().getABITypeAlign(LoadTy),
+          /*isVolatile=*/true);
+      return Builder.CreateSExt(Val, ConvertType(E->getType()));
+    }
+  }
+
   // GAP9 half-precision absolute value (task 20/F041): clear the sign bit of
   // each 16-bit lane and nothing else (no FP exception, NaN payloads kept).
   // Generic llvm.fabs, selected as GAP9 GCC's fabs.h, fabs.ah, vfabs.h and
