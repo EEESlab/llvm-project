@@ -788,7 +788,18 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
         // header). The loop end must still label an instruction of the loop:
         // put a NOP there, as for inline asm below, instead of stepping
         // before the start of the block.
-        if (LastMBB->getFirstTerminator() == LastMBB->begin()) {
+        // The last instruction of the loop the code emits: with -g, debug
+        // instructions follow it, which the empty latch and inline asm checks
+        // below must not take for it
+        MachineInstr *LastEmitted = nullptr;
+        for (auto I = LastMBB->getFirstTerminator(); I != LastMBB->begin();) {
+          --I;
+          if (!I->isMetaInstruction()) {
+            LastEmitted = &*I;
+            break;
+          }
+        }
+        if (LastEmitted == nullptr) {
           DebugLoc DL = MII->getDebugLoc();
           BuildMI(*LastMBB, LastMBB->getFirstTerminator(), DL,
                   RII->get(RISCV::ADDI), RISCV::X0).addReg(RISCV::X0)
@@ -802,7 +813,7 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
 
         // Inline ASM can contain multiple instructions, causing the loop to end
         // too early. Work around this by inserting a NOP at the end.
-        if (instrToMove->isInlineAsm()) {
+        if (LastEmitted != nullptr && LastEmitted->isInlineAsm()) {
           DebugLoc DL = instrToMove->getDebugLoc();
           BuildMI(*LastMBB, LastMBB->getFirstTerminator(), DL,
                   RII->get(RISCV::ADDI), RISCV::X0).addReg(RISCV::X0)

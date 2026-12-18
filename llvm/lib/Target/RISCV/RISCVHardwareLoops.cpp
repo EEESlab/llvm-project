@@ -1374,6 +1374,33 @@ bool RISCVHardwareLoops::tryConvertCandidate(CVHWLoopCandidate &Candidate,
     return false;
   }
 
+  // The count register leaves the loop at zero, a value the code after it may
+  // read: the register coalescer can merge it with an induction variable
+  // starting at zero. The hardware loop does not write that register, so the
+  // zero is rematerialized at the exit, which only the loop may then reach.
+  const Register EndReg = Candidate.LoopEnd->getOperand(0).getReg();
+  const bool ZeroAtExit = Candidate.Exit->isLiveIn(EndReg);
+  if (ZeroAtExit) {
+    const MachineInstr &Br = *Candidate.LoopBranch;
+    const bool BranchesOnEndReg =
+        Br.getOpcode() == RISCV::BNE &&
+        ((Br.getOperand(0).getReg() == EndReg &&
+          Br.getOperand(1).getReg() == RISCV::X0) ||
+         (Br.getOperand(1).getReg() == EndReg &&
+          Br.getOperand(0).getReg() == RISCV::X0));
+    bool ModifiedAfterEnd = false;
+    for (MachineInstr &MI :
+         make_range(std::next(Candidate.LoopEnd->getIterator()),
+                    Candidate.LoopBranch->getIterator()))
+      ModifiedAfterEnd |= MI.modifiesRegister(EndReg, TRI);
+    if (!BranchesOnEndReg || ModifiedAfterEnd ||
+        (!UseTrampoline && Candidate.Exit->pred_size() != 1)) {
+      LLVM_DEBUG(dbgs() << "  count register " << printReg(EndReg, TRI)
+                        << " is read after the loop\n");
+      return false;
+    }
+  }
+
   // Every check has passed. The function is modified from here on.
   DebugLoc DL = Candidate.Setup->getDebugLoc();
 
@@ -1397,8 +1424,14 @@ bool RISCVHardwareLoops::tryConvertCandidate(CVHWLoopCandidate &Candidate,
   else
     emitLongSetup(Candidate, *Count, LoopID, DL, *TII);
 
-  BuildMI(*Candidate.Exit, Candidate.Exit->getFirstNonPHI(), DL,
-          TII->get(RISCV::PseudoCVHWLoopNoRVCEnd));
+  MachineInstr *NoRVCEnd =
+      BuildMI(*Candidate.Exit, Candidate.Exit->getFirstNonPHI(), DL,
+              TII->get(RISCV::PseudoCVHWLoopNoRVCEnd));
+  if (ZeroAtExit)
+    BuildMI(*Candidate.Exit, std::next(NoRVCEnd->getIterator()), DL,
+            TII->get(RISCV::ADDI), EndReg)
+        .addReg(RISCV::X0)
+        .addImm(0);
 
   if (Candidate.UncondBranch)
     Candidate.UncondBranch->eraseFromParent();
