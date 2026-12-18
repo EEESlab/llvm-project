@@ -1,0 +1,367 @@
+#!/usr/bin/env bash
+# el-llvm: EL LLVM helper.
+#
+#   el-llvm version                 package version, source commit and clang version
+#   el-llvm doctor [--run] [--keep] [-- <extra cmake -D options>]
+#                                     check the setup and build the SDK's
+#                                     examples/gap9/basic/helloworld (in a temp
+#                                     copy) with -DCONFIG_TOOLCHAIN_LLVM=y;
+#                                     --run also runs it on the platform your
+#                                     SDK config selects
+#   el-llvm update [--latest | --version <v> | --commit <sha> | --tag <t>] [--pre] [--force]
+#                                     install the newest release (or the one
+#                                     named) of the repository this package
+#                                     comes from, with that release's install.sh
+#   el-llvm list [--pre]            the releases available for update
+#   el-llvm uninstall [--yes]       remove the EL LLVM versions of this
+#                                     repository from this prefix (and env.sh and
+#                                     the rc line when no other version is left);
+#                                     asks first
+#   el-llvm help
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)   # the version dir
+PREFIX=$(dirname "$ROOT")
+REPO_DEFAULT=EEESlab/llvm-project   # stamped by package.sh
+REPO=${EL_LLVM_REPO:-$(sed -n 's/^repo //p' "$ROOT/VERSION" 2>/dev/null)}
+REPO=${REPO:-$REPO_DEFAULT}
+TAG_PREFIX=el-llvm-
+RC_MARK='# EL LLVM (install-el-llvm.sh)'
+SYSROOT=$ROOT/lib/clang-runtimes/riscv32-unknown-elf
+
+# shellcheck source=ui.sh
+. "$ROOT/share/el-llvm/ui.sh"
+ui_init
+
+FAILS=0 WARNS=0
+ok()   { ui_done ok "$1" "${2:-}"; }
+# bad TEXT FIX [DETAIL]
+bad()  { ui_done bad "$1" "${3:-}" "$2"; FAILS=$((FAILS + 1)); }
+# warn TEXT [HINT]
+warn() { ui_done warn "$1" "" "${2:-}"; WARNS=$((WARNS + 1)); }
+indent() { sed "s/^/        /"; }
+
+cmd_version() {
+  sed -n 1p "$ROOT/VERSION"
+  sed -n 's/^commit /commit /p; s/^repo /from github.com\//p' "$ROOT/VERSION"
+  "$ROOT/bin/clang" --version | head -1
+  echo "installed in $ROOT"
+}
+
+# The error itself from a CMake or build log, not the call stack at its end.
+log_error() {
+  if grep -q '^CMake Error' "$1"; then
+    awk '/^CMake Error/ {on=1} on && /^Call Stack|^-- Configuring incomplete/ {exit} on && NF {print; if (++n == 8) exit}' "$1"
+  elif grep -qE 'error:|Error [0-9]+' "$1"; then
+    grep -m4 -E 'error:|Error [0-9]+' "$1"
+  else
+    tail -5 "$1"
+  fi
+}
+ver_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
+
+cmd_doctor() {
+  local run=0 keep=0 extra=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --run) run=1;; --keep) keep=1;;
+      --) shift; extra=("$@"); break;;
+      *) echo "doctor: unknown option $1" >&2; return 2;;
+    esac
+    shift
+  done
+  printf '%sEL LLVM %s doctor%s\n' "$UI_B" "$(sed -n 1p "$ROOT/VERSION")" "$UI_0"
+
+  ui_section "host"
+  local glibc; glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')
+  if [ -z "$glibc" ]; then warn "glibc version unknown" "EL LLVM needs glibc 2.35 or newer"
+  elif ver_ge "$glibc" 2.35; then ok "glibc $glibc (needs 2.35 or newer)"
+  else bad "glibc $glibc is older than 2.35: the binaries will not run" "use Ubuntu 22.04 or newer (native or WSL)"; fi
+  if "$ROOT/bin/clang" --version >/dev/null 2>&1; then ok "$("$ROOT/bin/clang" --version | head -1)"
+  else bad "bin/clang does not run: $("$ROOT/bin/clang" --version 2>&1 | head -1)" "reinstall: el-llvm update --version $(sed -n 1p "$ROOT/VERSION") --force"; fi
+  if command -v cmake >/dev/null 2>&1; then ok "cmake $(cmake --version | awk 'NR==1{print $3}')"
+  else bad "cmake not found" "sudo apt install cmake (or the cmake your SDK setup uses)"; fi
+
+  ui_section "toolchain"
+  local t missing=()
+  for t in clang clang++ ld.lld llvm-ar llvm-ranlib llvm-nm llvm-objdump llvm-objcopy llvm-size; do
+    [ -x "$ROOT/bin/$t" ] || missing+=("$t")
+  done
+  if [ ${#missing[@]} = 0 ]; then ok "clang, ld.lld and llvm-* binutils in $(ui_tilde "$ROOT/bin")"
+  else bad "missing in $ROOT/bin: ${missing[*]}" "reinstall: el-llvm update --version $(sed -n 1p "$ROOT/VERSION") --force"; fi
+  # The compiler runtime: compiler-rt builtins, or libgcc in a release before them.
+  local rtlib
+  rtlib=$("$ROOT/bin/clang" --target=riscv32-unknown-elf -march=rv32imc_xgap9 -mabi=ilp32 -rtlib=compiler-rt \
+          -print-libgcc-file-name 2>/dev/null) || rtlib=
+  if [ -f "$SYSROOT/lib/libm.a" ] && [ -f "$SYSROOT/lib/libc.a" ] && [ -f "$SYSROOT/lib/libc++.a" ] && [ -f "$rtlib" ]; then
+    ok "bundled newlib libc and libm, libc++ in $(ui_tilde "$SYSROOT"), compiler-rt builtins in $(ui_tilde "$(dirname "$rtlib")")"
+  elif [ -f "$SYSROOT/lib/libm.a" ] && [ -f "$SYSROOT/lib/libc.a" ] && [ -f "$SYSROOT/lib/libgcc.a" ]; then
+    ok "bundled libc, libm, libgcc, libstdc++ (GAP9 GCC) in $(ui_tilde "$SYSROOT")"
+  else bad "the bundled runtime libraries are missing ($SYSROOT/lib, $rtlib)" "reinstall: el-llvm update --version $(sed -n 1p "$ROOT/VERSION") --force"; fi
+  local tc=${GAP_RISCV_LLVM_TOOLCHAIN:-}
+  if [ -z "$tc" ]; then
+    bad "GAP_RISCV_LLVM_TOOLCHAIN is not set: the SDK cannot find EL LLVM" "source $(ui_tilde "$PREFIX/env.sh") (new shells do it from your rc file)"
+  elif [ "${tc#\~}" != "$tc" ]; then
+    bad "GAP_RISCV_LLVM_TOOLCHAIN=$tc starts with a literal ~ (set inside quotes), which CMake cannot use" "write \$HOME${tc#\~} instead"
+  elif [ "$(readlink -f "$tc")" != "$ROOT" ]; then
+    warn "GAP_RISCV_LLVM_TOOLCHAIN=$tc is not this install ($ROOT)" "source $(ui_tilde "$PREFIX/env.sh") to use this one"
+  else ok "GAP_RISCV_LLVM_TOOLCHAIN=$(ui_tilde "$tc")"; fi
+  case ":$PATH:" in
+    *":$ROOT/bin:"*|*":$PREFIX/current/bin:"*) ok "bin/ is on PATH";;
+    *) warn "bin/ is not on PATH (the SDK does not need it; clang/el-llvm by name do)" "source $(ui_tilde "$PREFIX/env.sh")";;
+  esac
+  if [ -f "$PREFIX/activate" ] && grep -q 'EL LLVM' "$PREFIX/activate" 2>/dev/null; then
+    warn "$(ui_tilde "$PREFIX/activate") is left from EL LLVM 0.1 (wrapper mode) and no longer works" \
+         "stop sourcing it and delete it; env.sh replaces it"
+  fi
+
+  ui_section "SDK"
+  local sdk=${GAP_SDK_HOME:-}
+  if [ "${sdk#\~}" != "$sdk" ]; then
+    bad "GAP_SDK_HOME=$sdk starts with a literal ~ (it was set inside quotes), so CMake and Python cannot find it" \
+        "write it without quotes around the ~, e.g. export GAP_SDK_HOME=\$HOME${sdk#\~}, or just source the SDK config (it sets it)"
+    sdk=''
+  elif [ -z "$sdk" ]; then bad "GAP_SDK_HOME is not set" "source your SDK config first, e.g. source <sdk>/configs/gap9_evk_audio.sh"; sdk=''
+  elif [ ! -f "$sdk/utils/cmake/macros.cmake" ]; then bad "GAP_SDK_HOME=$sdk is not a GAP SDK (no utils/cmake/macros.cmake)" "source the config of a GAP9 SDK checkout"; sdk=''
+  elif ! grep -q 'TOOLCHAIN_LLVM' "$sdk/utils/kconfig/compiler/compiler.kconfig" 2>/dev/null; then
+    bad "the SDK in $sdk has no CONFIG_TOOLCHAIN_LLVM option" "update the GAP9 SDK to 5.22.8 or newer: older SDKs ignore -DCONFIG_TOOLCHAIN_LLVM=y and build with GCC"; sdk=''
+  else ok "GAP_SDK_HOME=$sdk${GAP_SDK_VERSION:+ (SDK $GAP_SDK_VERSION)}, supports CONFIG_TOOLCHAIN_LLVM"; fi
+
+  if [ $FAILS -gt 0 ] || [ -z "$sdk" ]; then
+    ui_section "build test"
+    warn "skipped: fix the $UI_BAD lines above first"; summary; return 1
+  fi
+
+  ui_section "build test: examples/gap9/basic/helloworld"
+  local src=$sdk/examples/gap9/basic/helloworld tmp stage
+  if [ ! -d "$src" ]; then bad "$src not found" "use a GAP9 SDK that has the examples"; summary; return 1; fi
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/el-llvm-doctor.XXXXXX")
+  # Without the user's build dirs: an old one would only be copied around.
+  mkdir -p "$tmp/helloworld"
+  (cd "$src" && find . -maxdepth 1 -mindepth 1 ! \( -type d -name 'build*' \) -exec cp -r {} "$tmp/helloworld/" \;)
+  local cmake_args=(-DCONFIG_TOOLCHAIN_LLVM=y "-DGAP_RISCV_LLVM_TOOLCHAIN=$ROOT" "${extra[@]}")
+  ui_pending "configure and build with EL LLVM"
+  (
+    cd "$tmp/helloworld" || exit 1
+    cmake -B build "${cmake_args[@]}" > "$tmp/configure.log" 2>&1 || { echo configure > "$tmp/stage"; exit 1; }
+    cmake --build build -j "$(nproc)" > "$tmp/build.log" 2>&1 || { echo build > "$tmp/stage"; exit 1; }
+  ) < /dev/null &
+  local pid=$!
+  ui_spin "$pid"
+  if ! wait "$pid"; then
+    stage=$(cat "$tmp/stage" 2>/dev/null || echo build)
+    bad "helloworld $stage failed with EL LLVM" "see $tmp/$stage.log; check that the same build works with GCC (without -DCONFIG_TOOLCHAIN_LLVM=y)"
+    log_error "$tmp/$stage.log" | indent
+    if grep -q "ModuleNotFoundError" "$tmp/configure.log" 2>/dev/null; then
+      echo "        the SDK's Python modules are missing: activate the Python environment you use for the SDK"
+    fi
+    summary; return 1
+  fi
+  local elf=$tmp/helloworld/build/helloworld nwarn
+  nwarn=$(grep -c 'warning:' "$tmp/build.log" 2>/dev/null || true)
+  if [ ! -f "$elf" ]; then
+    bad "build succeeded but $elf is missing" "see $tmp/build.log"; summary; return 1
+  fi
+  if "$ROOT/bin/llvm-readelf" -p .comment "$elf" 2>/dev/null | grep -q "clang version" \
+     && grep -q "fuse-ld=lld" "$tmp/helloworld/build/CMakeFiles/helloworld.dir/link.txt" 2>/dev/null; then
+    ok "configure and build with EL LLVM" "$(du -h "$elf" | cut -f1) ELF, clang + ld.lld, ${nwarn:-0} warning(s)"
+  else
+    bad "built, but not with clang + ld.lld" \
+        "the SDK used $(sed -n 's/^CMAKE_C_COMPILER:[A-Z]*=//p' "$tmp/helloworld/build/CMakeCache.txt"); see $tmp/build.log"
+  fi
+  if [ $run = 1 ]; then
+    local t=${EL_LLVM_RUN_TIMEOUT:-300} rc
+    ui_pending "run on the platform of your SDK config"
+    (cd "$tmp/helloworld" && timeout "$t" cmake --build build --target run) > "$tmp/run.log" 2>&1 < /dev/null &
+    pid=$!
+    ui_spin "$pid"
+    wait "$pid"; rc=$?
+    local noise='^\[ *[0-9]+%\]|^g?make|Built target|^-- |^Scanning|^Consolidate'
+    if [ $rc = 0 ] && grep -vE "$noise" "$tmp/run.log" | grep -qi "hello"; then
+      ok "run on the platform of your SDK config" "$(grep -vE "$noise" "$tmp/run.log" | grep -v '^\s*$' | tr -d '\r' | tr -s ' \t' ' ' | paste -sd'|' | cut -c1-120)"
+    elif [ $rc = 124 ]; then
+      bad "run on the platform of your SDK config: timed out after ${t}s" "see $tmp/run.log; raise EL_LLVM_RUN_TIMEOUT for a slow platform"
+    else
+      bad "run on the platform of your SDK config failed (rc $rc)" "see $tmp/run.log; check that the same run works with GCC"
+      tail -5 "$tmp/run.log" | indent
+    fi
+  fi
+  if [ $keep = 1 ] || [ $FAILS -gt 0 ]; then echo "  files kept in $tmp"
+  else case $tmp in "${TMPDIR:-/tmp}"/el-llvm-doctor.*) rm -rf -- "$tmp";; esac; fi
+  summary
+  [ $FAILS = 0 ]
+}
+
+summary() {
+  echo
+  if [ $FAILS = 0 ]; then printf '%s%s all checks passed%s (%d warning(s))\n' "$UI_GRN" "$UI_OK" "$UI_0" "$WARNS"
+  else printf '%s%s %d check(s) failed%s, %d warning(s)\n' "$UI_RED" "$UI_BAD" "$FAILS" "$UI_0" "$WARNS"; fi
+}
+
+# GitHub API GET of $1 (a path under repos/$REPO): curl (public repository;
+# $GITHUB_TOKEN / $GH_TOKEN when set), else the GitHub CLI's login.
+api_get() {
+  local tok=${GITHUB_TOKEN:-${GH_TOKEN:-}} auth=()
+  [ -n "$tok" ] && auth=(-H "Authorization: Bearer $tok")
+  if command -v curl >/dev/null 2>&1 &&
+     curl -fsSL ${auth[@]+"${auth[@]}"} -H "Accept: application/vnd.github+json" "${EL_LLVM_API:-https://api.github.com}/repos/$REPO/$1"; then
+    return 0
+  fi
+  command -v gh >/dev/null 2>&1 && gh api "repos/$REPO/$1" 2>/dev/null
+}
+
+# list: the releases on $REPO with a toolchain tarball, newest first.
+cmd_list() {
+  local pre=0
+  while [ $# -gt 0 ]; do
+    case $1 in --pre) pre=1;; *) echo "list: unknown option $1" >&2; return 2;; esac
+    shift
+  done
+  local json
+  json=$(api_get "releases?per_page=100") || { echo "list: cannot read the releases of github.com/$REPO" >&2; return 1; }
+  printf '%s' "$json" | python3 -I -c '
+import json, sys
+prefix, pre, have = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
+rels = [r for r in json.load(sys.stdin) if r["tag_name"].startswith(prefix) and not r["draft"]
+        and (pre or not r["prerelease"])
+        and any(a["name"].endswith("-linux-x86_64.tar.gz") for a in r["assets"])]
+rels.sort(key=lambda r: r["published_at"] or "", reverse=True)
+for r in rels:
+    v = r["tag_name"][len(prefix):]
+    mark = "*" if v == have else " "
+    print("%s %-24s %s  %s" % (mark, v, (r["published_at"] or "")[:10], "pre-release" if r["prerelease"] else ""))
+if not rels:
+    print("no releases")' "$TAG_PREFIX" "$pre" "$(sed -n 1p "$ROOT/VERSION")"
+}
+
+# update: install another release (default: the newest) of $REPO next to this
+# one, with that release's own install.sh (a release asset), which picks the
+# release, downloads the tarball, checks its sha256 and moves current to it.
+cmd_update() {
+  local args=() sel=0 tmp rc
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --latest) sel=1; args+=(--latest);;
+      --version|--commit|--tag)
+        [ $# -ge 2 ] && [ -n "$2" ] || { echo "update: $1 needs a value" >&2; return 2; }
+        sel=1; args+=("$1" "$2"); shift;;
+      --pre|--force) args+=("$1");;
+      *) echo "update: unknown option $1 (see el-llvm help)" >&2; return 2;;
+    esac
+    shift
+  done
+  [ $sel = 1 ] || args+=(--latest)
+  tmp=$(mktemp -d) || return 1
+  # The installer of the release asked for: the install.sh asset of the newest
+  # release knows how to find any release; when it cannot be downloaded, the
+  # one in this package does the same.
+  local inst=$tmp/install.sh url
+  url=$(api_get "releases/latest" | python3 -I -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for a in r.get("assets", []):
+    if a["name"] == "install.sh":
+        print(a["browser_download_url"]); break' 2>/dev/null) || url=
+  if [ -z "$url" ] || ! curl -fsSL -o "$inst" "$url" 2>/dev/null || ! bash -n "$inst" 2>/dev/null; then
+    cp "$ROOT/share/el-llvm/install.sh" "$inst"
+  fi
+  # A stamped installer defaults to its own release: the selection above is
+  # always explicit, so that does not apply here.
+  EL_LLVM_REPO=$REPO bash "$inst" --repo "$REPO" --prefix "$PREFIX" --yes "${args[@]}"
+  rc=$?
+  rm -rf -- "$tmp"
+  return $rc
+}
+
+# The prefix's entries this package created: version dirs (with a VERSION
+# file naming that dir), the current link, env.sh, activate (0.1), leftover
+# .install.*.
+is_version_dir() { [ -d "$1" ] && [ ! -L "$1" ] && [ "$(sed -n 1p "$1/VERSION" 2>/dev/null)" = "$(basename "$1")" ]; }
+
+# The repository a version dir comes from ("repo" line of its VERSION file;
+# none in EL LLVM 0.1 packages).
+dir_repo() { sed -n 's/^repo //p' "$1/VERSION" 2>/dev/null; }
+
+cmd_uninstall() {
+  local yes=0
+  while [ $# -gt 0 ]; do
+    case $1 in -y|--yes) yes=1;; *) echo "uninstall: unknown option $1" >&2; return 2;; esac
+    shift
+  done
+  local e mine=() versions=() others=() other=0 rcs=() rc
+  # Refuse anything that is not plainly an EL LLVM install in an absolute dir.
+  case $PREFIX in /?*) ;; *) echo "uninstall: bad install prefix '$PREFIX'" >&2; return 1;; esac
+  if [ "$PREFIX" = / ] || [ "$ROOT" = / ] || ! is_version_dir "$ROOT"; then
+    echo "uninstall: $ROOT is not an EL LLVM install (its VERSION file does not name it); nothing removed" >&2
+    return 1
+  fi
+  # This repository's versions go; EL LLVM versions from another repository
+  # (e.g. the 0.1 line) stay, and then so do current (moved to the newest of
+  # them if it pointed at a removed one), env.sh and the rc line.
+  for e in "$PREFIX"/*; do
+    [ -e "$e" ] || continue
+    if is_version_dir "$e"; then
+      if [ "$(dir_repo "$e")" = "$REPO" ]; then mine+=("$e"); versions+=("$(basename "$e")")
+      else others+=("$e"); fi
+    fi
+  done
+  for e in "$PREFIX"/.install.*; do [ -e "$e" ] && mine+=("$e"); done
+  local keep_env=0; [ ${#others[@]} -gt 0 ] && keep_env=1
+  for e in "$PREFIX"/* ; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    case $(basename "$e") in
+      current) [ -L "$e" ] && [ $keep_env = 0 ] && mine+=("$e");;
+      env.sh|activate) if grep -q 'EL LLVM' "$e" 2>/dev/null; then [ $keep_env = 0 ] && mine+=("$e"); else other=$((other + 1)); fi;;
+      *) is_version_dir "$e" || other=$((other + 1));;
+    esac
+  done
+  if [ $keep_env = 0 ]; then
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+      [ -f "$rc" ] && grep -qF "$RC_MARK" "$rc" && rcs+=("$rc")
+    done
+  fi
+  local size=0 d; for d in "${mine[@]}"; do size=$((size + $(du -sm "$d" 2>/dev/null | cut -f1))); done
+  printf '%sUninstall EL LLVM%s (github.com/%s) from %s\n' "$UI_B" "$UI_0" "$REPO" "$PREFIX"
+  printf '  versions: %s (%s MB)\n' "${versions[*]}" "$size"
+  [ ${#rcs[@]} -gt 0 ] && printf '  and env.sh, current and the env.sh line in: %s\n' "${rcs[*]}"
+  [ ${#others[@]} -gt 0 ] && printf '  kept: %d EL LLVM version(s) from other repositories, env.sh and current\n' "${#others[@]}"
+  [ $other -gt 0 ] && printf '  %d other file(s) in %s are not EL LLVM and are kept\n' "$other" "$PREFIX"
+  if [ $yes = 0 ]; then
+    if ! ui_have_tty; then
+      ui_done bad "not removed: no terminal to confirm on" "" "run el-llvm uninstall --yes"; return 1
+    fi
+    ui_ask "Remove it? [y/N]" n || { echo "  nothing removed"; return 1; }
+  fi
+  for rc in "${rcs[@]}"; do
+    # Only the installer's own line (it ends with RC_MARK).
+    grep -vF "$RC_MARK" "$rc" > "$rc.el-llvm.tmp" && cat "$rc.el-llvm.tmp" > "$rc" && rm -f -- "$rc.el-llvm.tmp"
+  done
+  local cur; cur=$(readlink "$PREFIX/current" 2>/dev/null || true)
+  for e in "${mine[@]}"; do
+    case $e in "$PREFIX"/?*) rm -rf -- "$e";; *) echo "uninstall: skipping $e" >&2;; esac
+  done
+  if [ $keep_env = 1 ] && { [ -z "$cur" ] || [ ! -e "$PREFIX/$cur" ]; }; then
+    local newest; newest=$(ls -1td "${others[@]}" | head -1)
+    ln -sfn "$(basename "$newest")" "$PREFIX/current"
+    ui_done ok "current now points at $(basename "$newest")"
+  fi
+  rmdir -- "$PREFIX" 2>/dev/null || true
+  ui_done ok "removed EL LLVM (github.com/$REPO) from $PREFIX"
+  if [ $keep_env = 0 ] && [ -n "${GAP_RISCV_LLVM_TOOLCHAIN:-}" ]; then
+    printf '      %s%s%s this shell still has GAP_RISCV_LLVM_TOOLCHAIN set: open a new shell\n' "$UI_ACC$UI_B" "$UI_ARROW" "$UI_0"
+  fi
+  return 0
+}
+
+case ${1:-help} in
+  version|--version) cmd_version;;
+  doctor) shift; cmd_doctor "$@";;
+  update) shift; cmd_update "$@";;
+  list) shift; cmd_list "$@";;
+  uninstall) shift; cmd_uninstall "$@";;
+  help|-h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//';;
+  *) echo "el-llvm: unknown command $1 (try: el-llvm help)" >&2; exit 2;;
+esac

@@ -1098,6 +1098,8 @@ static bool getPulpDeferredImmIntrinsic(unsigned BuiltinID,
     return true;
     PULP_DEFERRED(clip, 1)
     PULP_DEFERRED(clipu, 1)
+    PULP_DEFERRED(bextract, 1)
+    PULP_DEFERRED(bextractu, 1)
     PULP_DEFERRED(mulsN, 2)
     PULP_DEFERRED(muluN, 2)
     PULP_DEFERRED(mulhhsN, 2)
@@ -1230,70 +1232,112 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   if (BuiltinID == RISCV::BI__builtin_shuffle)
     return EmitPULPBuiltinShuffle(*this, E);
 
+  // PULP/GAP9 offset stores (PMSIS GAP_WRITE, GAP_WRITE_VOL, GAP_WRITE_PTR):
+  // value, base, byte offset. They write memory-mapped peripheral registers,
+  // so like GAP9 GCC every call is one store that is never merged, removed or
+  // reordered with other volatile accesses: a volatile store at base + offset
+  // (sw/sh/sb, or p.sw/p.sh/p.sb rs2, rs3(rs1) for a register offset). The
+  // llvm.riscv.pulp.* write intrinsics only write memory, and EarlyCSE merges
+  // two identical ones (e.g. the DMA FIFO pushes of a 2D copy with
+  // stride == length).
+  {
+    llvm::Type *StoreTy = nullptr;
+    switch (BuiltinID) {
+    case RISCV::BI__builtin_pulp_OffsetedWrite:
+    case RISCV::BI__builtin_pulp_write_base_off:
+    case RISCV::BI__builtin_pulp_write_base_off_v:
+      StoreTy = Int32Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedWriteHalf:
+      StoreTy = Int16Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedWriteByte:
+      StoreTy = Int8Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedWritePtr:
+      StoreTy = Builder.getPtrTy();
+      break;
+    default:
+      break;
+    }
+    if (StoreTy) {
+      Value *Val = EmitScalarExpr(E->getArg(0));
+      Value *Base = EmitScalarExpr(E->getArg(1));
+      Value *Off = EmitScalarExpr(E->getArg(2));
+      if (StoreTy->isIntegerTy())
+        Val = Builder.CreateTrunc(Val, StoreTy);
+      Value *Addr = Builder.CreateGEP(Int8Ty, Base, Off);
+      // The void store is the result: a null Value means unsupported.
+      return Builder.CreateAlignedStore(
+          Val, Addr, CGM.getDataLayout().getABITypeAlign(StoreTy),
+          /*isVolatile=*/true);
+    }
+  }
+
+  // PULP/GAP9 offset loads (PMSIS GAP_READ, PMU_READ): base, byte offset.
+  // They read memory-mapped peripheral registers, often in a busy-wait loop,
+  // so like GAP9 GCC every call is one load that is never hoisted, merged or
+  // removed: a volatile load at base + offset (lw/lh/lb), the half and byte
+  // ones sign-extended as lh/lb. The llvm.riscv.pulp.* read intrinsics only
+  // read memory, and LICM hoists one out of a loop that writes nothing (the
+  // PICL poll of pi_pmu_voltage_set then spins forever on silicon).
+  // read_base_off is not volatile in GCC either and stays an intrinsic.
+  {
+    llvm::Type *LoadTy = nullptr;
+    switch (BuiltinID) {
+    case RISCV::BI__builtin_pulp_OffsetedRead:
+    case RISCV::BI__builtin_pulp_read_base_off_v:
+      LoadTy = Int32Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedReadHalf:
+      LoadTy = Int16Ty;
+      break;
+    case RISCV::BI__builtin_pulp_OffsetedReadByte:
+      LoadTy = Int8Ty;
+      break;
+    default:
+      break;
+    }
+    if (LoadTy) {
+      Value *Base = EmitScalarExpr(E->getArg(0));
+      Value *Off = EmitScalarExpr(E->getArg(1));
+      Value *Addr = Builder.CreateGEP(Int8Ty, Base, Off);
+      Value *Val = Builder.CreateAlignedLoad(
+          LoadTy, Addr, CGM.getDataLayout().getABITypeAlign(LoadTy),
+          /*isVolatile=*/true);
+      return Builder.CreateSExt(Val, ConvertType(E->getType()));
+    }
+  }
+
   // GAP9 half-precision absolute value (task 20/F041): clear the sign bit of
-  // each 16-bit lane and nothing else (GCC: fabs.h, fabs.ah, vfabs.h,
-  // vfabs.ah; no FP exception, NaN payloads kept).
-  //  - f16abs: generic llvm.fabs.f16, selected as fabs.h (Zhinx).
-  //  - f16abs2: the pair is one 32-bit register; AND it with 0x7fff7fff
-  //    (bits 15 and 31 are the two sign bits). InstCombine may refold this
-  //    into llvm.fabs.f16 on an extracted lane, which is fine (fabs.h).
-  //  - f16altabs, f16altabs2: p.bclr of bit 15 (and of bit 31 for the pair)
-  //    through the Xpulpv bclr intrinsic, which InstCombine cannot see
-  //    through. Never llvm.fabs.bf16 nor a plain AND (InstCombine narrows an
-  //    AND on an extracted lane to i16 and turns it into llvm.fabs.bf16):
-  //    LLVM 20 legalizes a bfloat fabs through float and __truncsfbf2, which
-  //    quiets signalling NaNs and is missing from GAP9's libgcc (fixed
-  //    upstream after LLVM 20 by 11571a005a38).
+  // each 16-bit lane and nothing else (no FP exception, NaN payloads kept).
+  // Generic llvm.fabs, selected as GAP9 GCC's fabs.h, fabs.ah, vfabs.h and
+  // vfabs.ah (fsgnjx with rs1 = rs2).
+  // GAP9 half-precision rounding to int (rintohf2, rdownohf2, rupohf2): the
+  // exact fpext to float, then rintsf2 / rdownsf2 / rupsf2, as GAP9 GCC
+  // (fcvt.s.ah, fcvt.w.s rmm/rdn/rup).
+  // truncf16 / truncf16a: lane 0 of the pair.
   switch (BuiltinID) {
   case RISCV::BI__builtin_pulp_f16abs:
+  case RISCV::BI__builtin_pulp_f16abs2:
+  case RISCV::BI__builtin_pulp_f16altabs:
+  case RISCV::BI__builtin_pulp_f16altabs2:
     return emitBuiltinWithOneOverloadedType<1>(*this, E, Intrinsic::fabs);
-  case RISCV::BI__builtin_pulp_f16abs2: {
-    Value *Pair = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int32Ty);
-    Value *Abs = Builder.CreateAnd(Pair, Builder.getInt32(0x7fff7fff));
-    return Builder.CreateBitCast(Abs, ConvertType(E->getType()));
+  case RISCV::BI__builtin_pulp_rintohf2:
+  case RISCV::BI__builtin_pulp_rdownohf2:
+  case RISCV::BI__builtin_pulp_rupohf2: {
+    Intrinsic::ID ID = BuiltinID == RISCV::BI__builtin_pulp_rintohf2
+                           ? Intrinsic::riscv_pulp_rintsf2
+                       : BuiltinID == RISCV::BI__builtin_pulp_rdownohf2
+                           ? Intrinsic::riscv_pulp_rdownsf2
+                           : Intrinsic::riscv_pulp_rupsf2;
+    Value *F = Builder.CreateFPExt(EmitScalarExpr(E->getArg(0)), FloatTy);
+    return Builder.CreateCall(CGM.getIntrinsic(ID), F);
   }
-  case RISCV::BI__builtin_pulp_f16altabs2: {
-    Function *BClr = CGM.getIntrinsic(Intrinsic::riscv_pulp_bclr);
-    Value *Pair = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int32Ty);
-    Value *Lo = Builder.CreateCall(BClr, {Pair, Builder.getInt32(0xffff7fff)});
-    Value *Abs = Builder.CreateCall(BClr, {Lo, Builder.getInt32(0x7fffffff)});
-    return Builder.CreateBitCast(Abs, ConvertType(E->getType()));
-  }
-  case RISCV::BI__builtin_pulp_f16altabs: {
-    Value *Bits = Builder.CreateBitCast(EmitScalarExpr(E->getArg(0)), Int16Ty);
-    Value *Abs = Builder.CreateCall(
-        CGM.getIntrinsic(Intrinsic::riscv_pulp_bclr),
-        {Builder.CreateZExt(Bits, Int32Ty), Builder.getInt32(0xffff7fff)});
-    return Builder.CreateBitCast(Builder.CreateTrunc(Abs, Int16Ty),
-                                 ConvertType(E->getType()));
-  }
-  // GAP9 packed half <-> packed short conversions (task 20/F049): GCC's
-  // vfcvt.x.h, vfcvt.xu.h, vfcvt.h.x, vfcvt.h.xu, per lane, rounding with
-  // frm. Generic IR, so they work before native vfcvt selection exists:
-  //  - to int: llvm.rint (frm; the default environment is round to nearest
-  //    even), then the saturating llvm.fpto[su]i.sat, whose NaN result (0) is
-  //    replaced by the instruction's (32767 / 65535).
-  //  - to half: sitofp / uitofp of the 16-bit lanes.
-  case RISCV::BI__builtin_pulp_v2hftov2hi:
-  case RISCV::BI__builtin_pulp_v2hftov2hi_u: {
-    bool IsSigned = BuiltinID == RISCV::BI__builtin_pulp_v2hftov2hi;
-    Value *X = EmitScalarExpr(E->getArg(0));
-    llvm::Type *ResTy = ConvertType(E->getType());
-    Value *R = Builder.CreateUnaryIntrinsic(Intrinsic::rint, X);
-    Value *Sat = Builder.CreateIntrinsic(
-        IsSigned ? Intrinsic::fptosi_sat : Intrinsic::fptoui_sat,
-        {ResTy, X->getType()}, {R});
-    Value *IsNaN = Builder.CreateFCmpUNO(X, X);
-    Value *NaNRes = llvm::ConstantInt::get(
-        ResTy, IsSigned ? APInt::getSignedMaxValue(16) : APInt::getMaxValue(16));
-    return Builder.CreateSelect(IsNaN, NaNRes, Sat);
-  }
-  case RISCV::BI__builtin_pulp_v2hitov2hf:
-    return Builder.CreateSIToFP(EmitScalarExpr(E->getArg(0)),
-                                ConvertType(E->getType()));
-  case RISCV::BI__builtin_pulp_v2hitov2hf_u:
-    return Builder.CreateUIToFP(EmitScalarExpr(E->getArg(0)),
-                                ConvertType(E->getType()));
+  case RISCV::BI__builtin_pulp_truncf16:
+  case RISCV::BI__builtin_pulp_truncf16a:
+    return Builder.CreateExtractElement(EmitScalarExpr(E->getArg(0)),
+                                        uint64_t(0));
   default:
     break;
   }

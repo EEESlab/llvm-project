@@ -121,6 +121,9 @@ void initializePULPHardwareLoopsPass(PassRegistry &);
 FunctionPass *createPULPFixupHwLoops();
 void initializePULPFixupHwLoopsPass(PassRegistry &);
 
+FunctionPass *createPULPElwHazard();
+void initializePULPElwHazardPass(PassRegistry &);
+
 InstructionSelector *
 createRISCVInstructionSelector(const RISCVTargetMachine &,
                                const RISCVSubtarget &,

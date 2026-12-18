@@ -42,6 +42,11 @@ public:
                              unsigned AS,
                              Instruction *I = nullptr) const override;
   bool isLegalICmpImmediate(int64_t Imm) const override;
+  // Xpulpfvec: fabs / fneg of a packed v2f16 / v2bf16 is one vfsgnjx /
+  // vfsgnjn (GAP9 GCC's vfabs, vfneg), so keep it rather than turning it
+  // into an integer and / xor with a mask on the bitcast pair.
+  bool isFAbsFree(EVT VT) const override;
+  bool isFNegFree(EVT VT) const override { return isFAbsFree(VT); }
   bool isLegalAddImmediate(int64_t Imm) const override;
   bool isTruncateFree(Type *SrcTy, Type *DstTy) const override;
   bool isTruncateFree(EVT SrcVT, EVT DstVT) const override;

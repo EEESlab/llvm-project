@@ -1,0 +1,12 @@
+# The lit tests that gate an EL LLVM build (paths from the repository root).
+llvm/test/CodeGen/RISCV
+llvm/test/MC/RISCV
+clang/test/CodeGen/RISCV
+clang/test/Driver/riscv-arch.c
+clang/test/Driver/riscv-gap9-unaligned.c
+clang/test/Preprocessor/riscv-nofdiv.c
+clang/test/Preprocessor/riscv-gap9-fp16-types.c
+clang/test/Preprocessor/init.c
+clang/test/Preprocessor/stdint.c
+clang/test/Misc/target-invalid-cpu-note
+clang/test/Sema/rvv-xcv-sema.c

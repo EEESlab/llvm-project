@@ -308,6 +308,16 @@ public:
   bool hasVInstructionsI64() const { return HasStdExtZve64x; }
   bool hasVInstructionsF16Minimal() const { return HasStdExtZvfhmin; }
   bool hasVInstructionsF16() const { return HasStdExtZvfh; }
+  // GAP9 Xpulpfvec packed binary16 (v2f16 in a GPR, RV32 only): the .h
+  // instructions need Zhinx for their binary16 lanes.
+  bool hasPULPV2F16() const {
+    return HasVendorXpulpfvec && HasStdExtZhinx && !is64Bit();
+  }
+  // Packed bfloat16 (v2bf16, GCC's v2ah, in a GPR, RV32 only): the .ah
+  // instructions need Xpulpf16alt for their bfloat16 lanes.
+  bool hasPULPV2BF16() const {
+    return HasVendorXpulpfvec && HasVendorXpulpf16alt && !is64Bit();
+  }
   bool hasVInstructionsBF16Minimal() const {
     return HasStdExtZvfbfmin || HasStdExtZvfbfa;
   }
@@ -368,8 +378,12 @@ public:
     return isXCVhvPackedType(VT) || isXCVbfvPackedType(VT);
   }
   // PULP Xpulpv2: v2i16 and v4i8 held in one GPR, passed like an XLenVT.
+  // The PULP packed vectors held in one GPR: v2i16 / v4i8 (Xpulpv2) and the
+  // GAP9 Xpulpfvec v2f16 / v2bf16 when they are legal.
   bool isPulpPackedType(MVT VT) const {
-    return hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8);
+    return (hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8)) ||
+           (VT == MVT::v2f16 && hasPULPV2F16()) ||
+           (VT == MVT::v2bf16 && hasPULPV2BF16());
   }
   bool isPExtPackedDoubleType(MVT VT) const;
 

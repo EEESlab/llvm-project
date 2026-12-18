@@ -3,11 +3,11 @@
 ; RUN:   | FileCheck %s
 
 ; Guards 20/F043: clang emits llvm.riscv.pulp.<op>.deferred for a mul/mac
-; N/RN or clip/clipu builtin whose immediate is not an integer constant
-; expression (GAP9 GCC checks it only after optimisation). Once the operands
-; are constants that pass GCC's rules, instruction selection uses the normal
-; instruction with the literal immediate (the error cases are in
-; xpulp-deferred-imm-errors.ll).
+; N/RN, clip/clipu or bextract/bextractu builtin whose immediate is not an
+; integer constant expression (GAP9 GCC checks it only after optimisation).
+; Once the operands are constants that pass GCC's rules, instruction
+; selection uses the normal instruction with the literal immediate (the error
+; cases are in xpulp-deferred-imm-errors.ll).
 
 declare i32 @llvm.riscv.pulp.mulsN.deferred(i32, i32, i32)
 declare i32 @llvm.riscv.pulp.mulsRN.deferred(i32, i32, i32, i32)
@@ -15,6 +15,8 @@ declare i32 @llvm.riscv.pulp.macuN.deferred(i32, i32, i32, i32)
 declare i32 @llvm.riscv.pulp.machhsRN.deferred(i32, i32, i32, i32, i32)
 declare i32 @llvm.riscv.pulp.clip.deferred(i32, i32, i32)
 declare i32 @llvm.riscv.pulp.clipu.deferred(i32, i32, i32)
+declare i32 @llvm.riscv.pulp.bextract.deferred(i32, i32, i32)
+declare i32 @llvm.riscv.pulp.bextractu.deferred(i32, i32, i32)
 
 define i32 @mulsN(i32 %x, i32 %y) {
 ; CHECK-LABEL: mulsN:
@@ -69,5 +71,32 @@ define i32 @clipu(i32 %x) {
 ; CHECK-NEXT:    p.clipu a0, a0, 9
 ; CHECK-NEXT:    ret
   %r = call i32 @llvm.riscv.pulp.clipu.deferred(i32 %x, i32 0, i32 255)
+  ret i32 %r
+}
+
+define i32 @bextract(i32 %x) {
+; CHECK-LABEL: bextract:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    p.extract a0, a0, 7, 16
+; CHECK-NEXT:    ret
+  %r = call i32 @llvm.riscv.pulp.bextract.deferred(i32 %x, i32 8, i32 16)
+  ret i32 %r
+}
+
+define i32 @bextractu(i32 %x) {
+; CHECK-LABEL: bextractu:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    p.extractu a0, a0, 7, 24
+; CHECK-NEXT:    ret
+  %r = call i32 @llvm.riscv.pulp.bextractu.deferred(i32 %x, i32 8, i32 24)
+  ret i32 %r
+}
+
+define i32 @bextractu_full(i32 %x) {
+; CHECK-LABEL: bextractu_full:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    p.extractu a0, a0, 31, 0
+; CHECK-NEXT:    ret
+  %r = call i32 @llvm.riscv.pulp.bextractu.deferred(i32 %x, i32 32, i32 0)
   ret i32 %r
 }

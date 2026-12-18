@@ -27,6 +27,18 @@ using namespace llvm;
 
 #define DEBUG_TYPE "hwloopsfixup"
 
+// Off by default (the original layout). On: lay out short hardware loops as
+// GAP9 GCC does: a body of one instruction is padded with one NOP after it,
+// which becomes the loop end (body; nop), instead of NOPs after the setup
+// (c.nop; c.nop; body), and the lp.setup block is not aligned to 4 bytes
+// (GCC aligns neither the setup nor the loop start). Also counts the size
+// increase of the lp.starti/endi/counti expansion in bytes.
+static cl::opt<bool> HwLoopGCCLayout(
+    "pulp-hwloop-gcc-layout",
+    cl::desc("Pad short PULP hardware loops after their last instruction and "
+             "do not align lp.setup, as GAP9 GCC (default off)"),
+    cl::init(false), cl::Hidden);
+
 static cl::opt<signed> MaxLoopRangeImm(
     "pulp-loop-range-immediate", cl::Hidden, cl::init(50),
     cl::desc("Restrict range of lp.setupi to N instructions."));
@@ -167,21 +179,26 @@ bool PULPFixupHwLoops::runOnMachineFunction(MachineFunction &MF) {
   bool fixedLatch = fixupLoopLatch(MF);
   bool fixedInstr = fixupLoopInstrs(MF);
 
+  // Without -pulp-hwloop-gcc-layout the loop setup gets a block of its own,
+  // aligned to 4 bytes (on entry into a loop that falls through to it this
+  // can execute a c.nop; GAP9 GCC aligns neither the setup nor the loop start).
   // TODO Move to own function
-  for (MachineBasicBlock &MBB : MF) {
-    unsigned instrs = 0;
-    for (MachineInstr &MI : MBB) {
-      instrs++;
-      // If this is a loop instruction that has not been moved to a dedicated
-      // block (for alignment of that block), then split and align it.
-      if (isHardwareLoop(MI) && instrs > 1) {
-        MachineBasicBlock *New = splitMBBAt(&MBB, MI);
-        if (New == &MBB) {
-          // Nothing changed
-          continue;
+  if (!HwLoopGCCLayout) {
+    for (MachineBasicBlock &MBB : MF) {
+      unsigned instrs = 0;
+      for (MachineInstr &MI : MBB) {
+        instrs++;
+        // If this is a loop instruction that has not been moved to a dedicated
+        // block (for alignment of that block), then split and align it.
+        if (isHardwareLoop(MI) && instrs > 1) {
+          MachineBasicBlock *New = splitMBBAt(&MBB, MI);
+          if (New == &MBB) {
+            // Nothing changed
+            continue;
+          }
+          New->setAlignment(Align(4));
+          break;
         }
-        New->setAlignment(Align(4));
-        break;
       }
     }
   }
@@ -428,9 +445,14 @@ bool PULPFixupHwLoops::fixupLoopPreheader(MachineFunction &MF) {
 // is not used between setup and the end of lastBlock AND the first use of the
 // register after lastBlock is a write-only (no dependency on old value). The
 // instructions that operate on the bump register throughout the loop are
-// inserted into regUsers.
+// inserted into regUsers. Debug instructions are not users: they must not
+// change the generated code (otherwise compiling with -g keeps the bump in
+// the loop). The ones that refer to bumpReg inside the loop are returned in
+// dbgUsers, so that the caller can mark them undef if it removes the bump.
 bool fixupBump(MachineBasicBlock *lastBlock, MachineInstr *setup,
-               unsigned bumpReg, std::set<MachineInstr *> &regUsers) {
+               unsigned bumpReg, std::set<MachineInstr *> &regUsers,
+               std::set<MachineInstr *> &dbgUsers,
+               const TargetRegisterInfo *TRI) {
 
   std::set<MachineBasicBlock *> visited;
   std::set<MachineInstr *> tmpRegUsers;
@@ -459,10 +481,14 @@ bool fixupBump(MachineBasicBlock *lastBlock, MachineInstr *setup,
       }
       for (unsigned i = 0; i < MII->getNumOperands(); i++) {
         MachineOperand &MOp = MII->getOperand(i);
-        if (MOp.isReg()) {
-          if (MOp.getReg() == bumpReg) {
+        // Compare with regsOverlap: with Zhinx a use of the bump register
+        // can be through one of its sub-registers (e.g. x14_h).
+        if (MOp.isReg() && MOp.getReg() &&
+            TRI->regsOverlap(MOp.getReg(), bumpReg)) {
+          if (MII->isDebugInstr())
+            dbgUsers.insert(MII);
+          else
             tmpRegUsers.insert(MII);
-          }
         }
       }
     }
@@ -495,9 +521,12 @@ bool fixupBump(MachineBasicBlock *lastBlock, MachineInstr *setup,
     // Check for uses
     bool found = false;
     for (MachineInstr &MI : *MBB) {
-      // If this is a read of the register, and we have not yet encountered a
-      // write, then it is not safe to remove this register.
-      alwaysWrite &= !MI.readsRegister(bumpReg, /*TRI=*/nullptr);
+      if (MI.isDebugInstr())
+        continue;
+      // If this is a read of the register (or of one of its sub-registers),
+      // and we have not yet encountered a write, then it is not safe to
+      // remove this register.
+      alwaysWrite &= !MI.readsRegister(bumpReg, TRI);
       if (MI.modifiesRegister(bumpReg, nullptr)) {
         // We do not need to continue searching, the old value is killed here.
         found = true;
@@ -609,7 +638,11 @@ bool PULPFixupHwLoops::fixupLoopLatch(MachineFunction &MF) {
                 MachineOperand &MO = LastI->getOperand(i);
                 if (MO.isReg()) {
                   std::set<MachineInstr *> regUsers;
-                  if (fixupBump(LastMBB, &MI, MO.getReg(), regUsers)) {
+                  std::set<MachineInstr *> dbgUsers;
+                  if (MO.getReg() == RISCV::X0)
+                    continue;
+                  if (fixupBump(LastMBB, &MI, MO.getReg(), regUsers, dbgUsers,
+                                MF.getSubtarget().getRegisterInfo())) {
                     // Remove the LastI from regUsers, since this instruction is
                     // handled separately.
                     if (regUsers.count(&(*LastI)) > 0) {
@@ -654,6 +687,15 @@ bool PULPFixupHwLoops::fixupLoopLatch(MachineFunction &MF) {
                             //        fixup.
                           } else {
                             toRemove.insert(Cand);
+                            // The register no longer holds the counter.
+                            for (MachineInstr *DbgMI : dbgUsers)
+                              for (MachineOperand &DMO : DbgMI->operands())
+                                if (DMO.isReg() && DMO.getReg() &&
+                                    MF.getSubtarget()
+                                        .getRegisterInfo()
+                                        ->regsOverlap(DMO.getReg(),
+                                                      MO.getReg()))
+                                  DMO.setReg(0U);
                           }
                         }
                       }
@@ -746,7 +788,18 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
         // header). The loop end must still label an instruction of the loop:
         // put a NOP there, as for inline asm below, instead of stepping
         // before the start of the block.
-        if (LastMBB->getFirstTerminator() == LastMBB->begin()) {
+        // The last instruction of the loop the code emits: with -g, debug
+        // instructions follow it, which the empty latch and inline asm checks
+        // below must not take for it
+        MachineInstr *LastEmitted = nullptr;
+        for (auto I = LastMBB->getFirstTerminator(); I != LastMBB->begin();) {
+          --I;
+          if (!I->isMetaInstruction()) {
+            LastEmitted = &*I;
+            break;
+          }
+        }
+        if (LastEmitted == nullptr) {
           DebugLoc DL = MII->getDebugLoc();
           BuildMI(*LastMBB, LastMBB->getFirstTerminator(), DL,
                   RII->get(RISCV::ADDI), RISCV::X0).addReg(RISCV::X0)
@@ -760,7 +813,7 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
 
         // Inline ASM can contain multiple instructions, causing the loop to end
         // too early. Work around this by inserting a NOP at the end.
-        if (instrToMove->isInlineAsm()) {
+        if (LastEmitted != nullptr && LastEmitted->isInlineAsm()) {
           DebugLoc DL = instrToMove->getDebugLoc();
           BuildMI(*LastMBB, LastMBB->getFirstTerminator(), DL,
                   RII->get(RISCV::ADDI), RISCV::X0).addReg(RISCV::X0)
@@ -850,7 +903,7 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
         continue;
       }
       if (isHardwareLoop(*MII)) {
-        bool offsetIncrease = 0;
+        unsigned offsetIncrease = 0;
         assert(MII->getOperand(0).isMBB() &&
                "Expect a basic block as loop operand");
         MachineBasicBlock *TargetBB = MII->getOperand(0).getMBB();
@@ -924,7 +977,7 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
           errs().resetColor();
           abort();
         }
-        if (LoopLen < 4) {
+        if (LoopLen < 4 && !HwLoopGCCLayout) {
           // Loop length is too small (must be at least two instructions): Fill
           // up with nops.
           // The nops go right after the setup, where the loop starts. The
@@ -959,10 +1012,59 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
             computeAndAddLiveIns(LiveRegs, *PadMBB);
           }
         }
+        if (LoopLen < 4 && HwLoopGCCLayout) {
+          // Loop length is too small (the end must be at least 4 bytes after
+          // the start: two instructions). Pad as GAP9 GCC does: NOPs after
+          // the last instruction, the last NOP being the new loop end, so a
+          // one-instruction body runs one NOP per iteration (body; nop), not
+          // two compressed ones in front of it (c.nop; c.nop; body).
+          // LoopLen does not count the end instruction: it grows by the old
+          // end and by every NOP but the last.
+          MachineBasicBlock *OldEnd = TargetBB;
+          MachineBasicBlock *NewEnd = MF.CreateMachineBasicBlock();
+          MF.insert(std::next(OldEnd->getIterator()), NewEnd);
+          NewEnd->transferSuccessors(OldEnd);
+          OldEnd->addSuccessor(NewEnd);
+          // The terminators (PseudoLOOPend) go with the end.
+          NewEnd->splice(NewEnd->end(), OldEnd, OldEnd->getFirstTerminator(),
+                         OldEnd->end());
+          NewEnd->setLabelMustBeEmitted();
+          for (const MachineInstr &MI : *OldEnd)
+            LoopLen += getMISize(MI);
+          auto AddNOP = [&](MachineBasicBlock &B) {
+            MachineInstr *NOP = BuildMI(B, B.getFirstTerminator(), DL,
+                                        RII->get(RISCV::ADDI), RISCV::X0)
+                                    .addReg(RISCV::X0)
+                                    .addImm(0);
+            return getMISize(*NOP);
+          };
+          unsigned PadSize = 0;
+          while (LoopLen < 4) {
+            unsigned Size = AddNOP(*OldEnd);
+            LoopLen += Size;
+            PadSize += Size;
+          }
+          unsigned OldEndSize = 0;
+          for (const MachineInstr &MI : *OldEnd)
+            OldEndSize += getMISize(MI);
+          BlockToInstOffset[NewEnd] = BlockToInstOffset[OldEnd] + OldEndSize;
+          PadSize += AddNOP(*NewEnd);
+          MII->getOperand(0).setMBB(NewEnd);
+          LivePhysRegs LiveRegs;
+          computeAndAddLiveIns(LiveRegs, *NewEnd);
+          // The blocks after the new end moved by the NOPs.
+          for (MachineBasicBlock *B = NewEnd->getNextNode(); B;
+               B = B->getNextNode())
+            BlockToInstOffset[B] += PadSize;
+        }
 
         // If the changes to the loop instructions caused the length of the
         // basic block to increase, update the data structure to match.
         MII = inspt;
+        // Without -pulp-hwloop-gcc-layout the increase counts as at most one
+        // byte, as when it was held in a bool (the original layout).
+        if (!HwLoopGCCLayout)
+          offsetIncrease = offsetIncrease != 0;
         if (offsetIncrease > 0) {
           bool hasSeenOurselves = false;
           for (const MachineBasicBlock &otherBlock : MF) {

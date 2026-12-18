@@ -33,8 +33,10 @@
 // share mnemonics and some encodings, so this file uses its own decoder
 // namespace and _INX record names, the way upstream separates Zhinx from Zfh.
 //
-// Selection patterns for scalar bfloat16 (task 20/F053) are at the end of
-// this file; the packed instructions are still MC only.
+// Selection patterns for scalar bfloat16 (task 20/F053) and for packed
+// binary16 (v2f16) and packed bfloat16 (v2bf16) arithmetic are at the end of
+// this file; the packed compare and conversion instructions are still MC
+// only.
 //
 //===----------------------------------------------------------------------===//
 
@@ -79,25 +81,29 @@ class XpulpVF_r<bits<5> op, bits<5> rs2val, bit r, bits<2> vfmt,
 // Ops that read rd (vfmac, vfmre, vfcpka): rd is tied, as in XCV cv.mac.
 let Constraints = "$rd = $rd_wb" in
 class XpulpVF_rrr<bits<5> op, bit r, bits<2> vfmt, DAGOperand rs1ty,
-                  DAGOperand rs2ty, string opcodestr>
-    : RVInstR<{0b10, op}, {r, vfmt}, OPC_OP, (outs GPR:$rd_wb),
-              (ins GPR:$rd, rs1ty:$rs1, rs2ty:$rs2), opcodestr,
+                  DAGOperand rs2ty, string opcodestr, DAGOperand rdty = GPR>
+    : RVInstR<{0b10, op}, {r, vfmt}, OPC_OP, (outs rdty:$rd_wb),
+              (ins rdty:$rd, rs1ty:$rs1, rs2ty:$rs2), opcodestr,
               "$rd, $rs1, $rs2">, Sched<[]>;
 } // hasSideEffects = 0, mayLoad = 0, mayStore = 0, mayRaiseFPException = 1
 
 // Plain and .r forms of a two-operand packed op. In the .r form rs2 is a
-// scalar half (low 16 bits of the GPR).
-multiclass XpulpVF_rr_m<bits<5> op, string mnemonic, DAGOperand rdty = GPR> {
+// scalar half (low 16 bits of the GPR). vty is the register class of the
+// packed operands: GPRAV2F16 (v2f16) or GPRAV2BF16 (v2bf16) for the ops
+// that have selection patterns, GPR for the others.
+multiclass XpulpVF_rr_m<bits<5> op, string mnemonic, DAGOperand rdty = GPR,
+                        DAGOperand vty = GPR> {
   def _H_INX : XpulpVF_rr<op, 0, XpulpVFmtH, (outs rdty:$rd),
-                          (ins GPR:$rs1, GPR:$rs2), mnemonic # ".h">;
+                          (ins vty:$rs1, vty:$rs2), mnemonic # ".h">;
   def _R_H_INX : XpulpVF_rr<op, 1, XpulpVFmtH, (outs rdty:$rd),
-                            (ins GPR:$rs1, FPR16INX:$rs2), mnemonic # ".r.h">;
+                            (ins vty:$rs1, FPR16INX:$rs2), mnemonic # ".r.h">;
 }
-multiclass XpulpVF_rr_ah_m<bits<5> op, string mnemonic, DAGOperand rdty = GPR> {
+multiclass XpulpVF_rr_ah_m<bits<5> op, string mnemonic, DAGOperand rdty = GPR,
+                           DAGOperand vty = GPR> {
   def _AH_INX : XpulpVF_rr<op, 0, XpulpVFmtAH, (outs rdty:$rd),
-                           (ins GPR:$rs1, GPR:$rs2), mnemonic # ".ah">;
+                           (ins vty:$rs1, vty:$rs2), mnemonic # ".ah">;
   def _R_AH_INX : XpulpVF_rr<op, 1, XpulpVFmtAH, (outs rdty:$rd),
-                             (ins GPR:$rs1, FPR16AHINX:$rs2), mnemonic # ".r.ah">;
+                             (ins vty:$rs1, FPR16AHINX:$rs2), mnemonic # ".r.ah">;
 }
 
 //===----------------------------------------------------------------------===//
@@ -190,39 +196,46 @@ def : InstAlias<"fge.ah $rd, $rs, $rt",
 
 // .h lanes are binary16 (needs Zhinx), .ah lanes are bfloat16 (needs
 // Xpulpf16alt), as GVSoC's f16vec / f16altvec tags.
-multiclass XpulpVFArith_m<bits<5> op, string mnemonic> {
+// Arithmetic ops (Typed = 1) take and give v2f16 (GPRAV2F16) in their .h
+// forms and v2bf16 (GPRAV2BF16) in their .ah forms; the compares keep GPR,
+// they have no patterns yet.
+multiclass XpulpVFArith_m<bits<5> op, string mnemonic, bit Typed = 0> {
+  defvar VTy = !if(Typed, GPRAV2F16, GPR);
+  defvar VTyAH = !if(Typed, GPRAV2BF16, GPR);
   let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx] in
-  defm NAME : XpulpVF_rr_m<op, mnemonic>;
+  defm NAME : XpulpVF_rr_m<op, mnemonic, VTy, VTy>;
   let Predicates = [HasVendorXpulpfvec, HasVendorXpulpf16alt] in
-  defm NAME : XpulpVF_rr_ah_m<op, mnemonic>;
+  defm NAME : XpulpVF_rr_ah_m<op, mnemonic, VTyAH, VTyAH>;
 }
 // vfmac/vfmre: rd += / -= rs1 * rs2 lane-wise; rd is read.
 multiclass XpulpVFMac_m<bits<5> op, string mnemonic> {
   let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx] in {
-  def _H_INX   : XpulpVF_rrr<op, 0, XpulpVFmtH, GPR, GPR, mnemonic # ".h">;
-  def _R_H_INX : XpulpVF_rrr<op, 1, XpulpVFmtH, GPR, FPR16INX,
-                             mnemonic # ".r.h">;
+  def _H_INX   : XpulpVF_rrr<op, 0, XpulpVFmtH, GPRAV2F16, GPRAV2F16,
+                             mnemonic # ".h", GPRAV2F16>;
+  def _R_H_INX : XpulpVF_rrr<op, 1, XpulpVFmtH, GPRAV2F16, FPR16INX,
+                             mnemonic # ".r.h", GPRAV2F16>;
   }
   let Predicates = [HasVendorXpulpfvec, HasVendorXpulpf16alt] in {
-  def _AH_INX   : XpulpVF_rrr<op, 0, XpulpVFmtAH, GPR, GPR, mnemonic # ".ah">;
-  def _R_AH_INX : XpulpVF_rrr<op, 1, XpulpVFmtAH, GPR, FPR16AHINX,
-                              mnemonic # ".r.ah">;
+  def _AH_INX   : XpulpVF_rrr<op, 0, XpulpVFmtAH, GPRAV2BF16, GPRAV2BF16,
+                              mnemonic # ".ah", GPRAV2BF16>;
+  def _R_AH_INX : XpulpVF_rrr<op, 1, XpulpVFmtAH, GPRAV2BF16, FPR16AHINX,
+                              mnemonic # ".r.ah", GPRAV2BF16>;
   }
 }
 
 let DecoderNamespace = "Xpulpfloat" in {
-defm VFADD  : XpulpVFArith_m<0b00001, "vfadd">;
-defm VFSUB  : XpulpVFArith_m<0b00010, "vfsub">;
-defm VFMUL  : XpulpVFArith_m<0b00011, "vfmul">;
-defm VFDIV  : XpulpVFArith_m<0b00100, "vfdiv">;
-defm VFMIN  : XpulpVFArith_m<0b00101, "vfmin">;
-defm VFMAX  : XpulpVFArith_m<0b00110, "vfmax">;
+defm VFADD  : XpulpVFArith_m<0b00001, "vfadd", Typed = 1>;
+defm VFSUB  : XpulpVFArith_m<0b00010, "vfsub", Typed = 1>;
+defm VFMUL  : XpulpVFArith_m<0b00011, "vfmul", Typed = 1>;
+defm VFDIV  : XpulpVFArith_m<0b00100, "vfdiv", Typed = 1>;
+defm VFMIN  : XpulpVFArith_m<0b00101, "vfmin", Typed = 1>;
+defm VFMAX  : XpulpVFArith_m<0b00110, "vfmax", Typed = 1>;
 defm VFMAC  : XpulpVFMac_m<0b01000, "vfmac">;
 defm VFMRE  : XpulpVFMac_m<0b01001, "vfmre">;
 let mayRaiseFPException = 0 in {
-defm VFSGNJ  : XpulpVFArith_m<0b01101, "vfsgnj">;
-defm VFSGNJN : XpulpVFArith_m<0b01110, "vfsgnjn">;
-defm VFSGNJX : XpulpVFArith_m<0b01111, "vfsgnjx">;
+defm VFSGNJ  : XpulpVFArith_m<0b01101, "vfsgnj", Typed = 1>;
+defm VFSGNJN : XpulpVFArith_m<0b01110, "vfsgnjn", Typed = 1>;
+defm VFSGNJX : XpulpVFArith_m<0b01111, "vfsgnjx", Typed = 1>;
 }
 // Compares write a lane mask to rd.
 defm VFEQ : XpulpVFArith_m<0b10000, "vfeq">;
@@ -283,12 +296,16 @@ def VFCVT_AH_H_INX : XpulpVF_r<0b01100, 0b00110, 0, XpulpVFmtAH, GPR, GPR,
 
 // Assembler-only aliases accepted by GAP9 GNU as (see above).
 let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx] in {
-def : InstAlias<"vfabs.h $rd, $rs", (VFSGNJX_H_INX GPR:$rd, GPR:$rs, GPR:$rs), 0>;
-def : InstAlias<"vfneg.h $rd, $rs", (VFSGNJN_H_INX GPR:$rd, GPR:$rs, GPR:$rs), 0>;
+def : InstAlias<"vfabs.h $rd, $rs",
+                (VFSGNJX_H_INX GPRAV2F16:$rd, GPRAV2F16:$rs, GPRAV2F16:$rs), 0>;
+def : InstAlias<"vfneg.h $rd, $rs",
+                (VFSGNJN_H_INX GPRAV2F16:$rd, GPRAV2F16:$rs, GPRAV2F16:$rs), 0>;
 }
 let Predicates = [HasVendorXpulpfvec, HasVendorXpulpf16alt] in {
-def : InstAlias<"vfabs.ah $rd, $rs", (VFSGNJX_AH_INX GPR:$rd, GPR:$rs, GPR:$rs), 0>;
-def : InstAlias<"vfneg.ah $rd, $rs", (VFSGNJN_AH_INX GPR:$rd, GPR:$rs, GPR:$rs), 0>;
+def : InstAlias<"vfabs.ah $rd, $rs",
+                (VFSGNJX_AH_INX GPRAV2BF16:$rd, GPRAV2BF16:$rs, GPRAV2BF16:$rs), 0>;
+def : InstAlias<"vfneg.ah $rd, $rs",
+                (VFSGNJN_AH_INX GPRAV2BF16:$rd, GPRAV2BF16:$rs, GPRAV2BF16:$rs), 0>;
 }
 
 //===----------------------------------------------------------------------===//
@@ -420,4 +437,145 @@ def : Pat<(store (bf16 FPR16AHINX:$val),
           (P_SH_rr (INSERT_SUBREG (XLenVT (IMPLICIT_DEF)), FPR16AHINX:$val,
                                   sub_16),
                    (i32 GPR:$base), (i32 GPR:$offset))>;
+}
+
+//===----------------------------------------------------------------------===//
+// Xpulpfvec: packed binary16 (v2f16) and bfloat16 (v2bf16) code generation
+//===----------------------------------------------------------------------===//
+
+// v2f16 (GAP9 GCC's v2h) lives in one GPR (GPRAV2F16), low lane in bits
+// 15:0, as v2i16 does. RISCVISelLowering.cpp makes add, sub, mul, fma,
+// minnum/maxnum, neg, abs, copysign and splat_vector Legal and lowers the
+// other lane operations (build_vector, extract/insert_vector_elt,
+// vector_shuffle) on v2i16, so
+// they select the pv.pack/extract/insert/shuffle instructions. Everything
+// else is expanded (unrolled into the scalar Zhinx .h instructions):
+//  - vfdiv.h / vfsqrt.h are modelled by GVSoC but rejected by GAP9 GNU as,
+//    so they are not emitted;
+//  - the compares write 0 / 1 per lane, not the all-ones lane mask that a
+//    vector setcc must give (setBooleanVectorContents);
+//  - vfmre.h is a*b - c on RI5KY and c - a*b on the other GVSoC cores.
+// vfmac.h rounds once (GVSoC: lib_flexfloat_madd_round, as fmadd.h), so it
+// is an fma; contraction forms it from fmul + fadd under -ffp-contract=fast,
+// as GAP9 GCC does. All of them round with the dynamic rounding mode (frm),
+// as the scalar .h instructions selected with FRM_DYN.
+
+// The selection patterns of one packed format: VT in RC, lanes of scalar
+// type in the GPR operand ScalarOp, instructions with suffix Sfx ("_H_INX"
+// or "_AH_INX", and "_R" # Sfx for the .r forms).
+//
+// A splat (a VT whose two lanes are the same scalar, in a GPR, low 16 bits)
+// is the operand of the .r forms, which replicate rs2[15:0] to both lanes. A
+// splat is always a splat_vector (RISCVISelLowering.cpp).
+multiclass XpulpVFPats<ValueType VT, RegisterClass RC, DAGOperand ScalarOp,
+                       string Sfx> {
+  defvar Add = !cast<Instruction>("VFADD" # Sfx);
+  defvar Sub = !cast<Instruction>("VFSUB" # Sfx);
+  defvar Mul = !cast<Instruction>("VFMUL" # Sfx);
+  defvar Mac = !cast<Instruction>("VFMAC" # Sfx);
+  defvar Min = !cast<Instruction>("VFMIN" # Sfx);
+  defvar Max = !cast<Instruction>("VFMAX" # Sfx);
+  defvar AddR = !cast<Instruction>("VFADD_R" # Sfx);
+  defvar SubR = !cast<Instruction>("VFSUB_R" # Sfx);
+  defvar MulR = !cast<Instruction>("VFMUL_R" # Sfx);
+  defvar MacR = !cast<Instruction>("VFMAC_R" # Sfx);
+  defvar MinR = !cast<Instruction>("VFMIN_R" # Sfx);
+  defvar MaxR = !cast<Instruction>("VFMAX_R" # Sfx);
+  defvar SgnJ = !cast<Instruction>("VFSGNJ" # Sfx);
+  defvar SgnJN = !cast<Instruction>("VFSGNJN" # Sfx);
+  defvar SgnJX = !cast<Instruction>("VFSGNJX" # Sfx);
+
+  def : Pat<(VT (any_fadd RC:$rs1, RC:$rs2)), (Add $rs1, $rs2)>;
+  def : Pat<(VT (any_fsub RC:$rs1, RC:$rs2)), (Sub $rs1, $rs2)>;
+  def : Pat<(VT (any_fmul RC:$rs1, RC:$rs2)), (Mul $rs1, $rs2)>;
+  // fma(rs1, rs2, rd): rd is the accumulator, tied to the result.
+  def : Pat<(VT (any_fma RC:$rs1, RC:$rs2, RC:$rd)), (Mac $rd, $rs1, $rs2)>;
+  def : Pat<(VT (fminnum RC:$rs1, RC:$rs2)), (Min $rs1, $rs2)>;
+  def : Pat<(VT (fmaxnum RC:$rs1, RC:$rs2)), (Max $rs1, $rs2)>;
+  // The max/min builtins (lowerPULPFP16Intrinsic).
+  def : Pat<(VT (riscv_fmin RC:$rs1, RC:$rs2)), (Min $rs1, $rs2)>;
+  def : Pat<(VT (riscv_fmax RC:$rs1, RC:$rs2)), (Max $rs1, $rs2)>;
+  def : Pat<(VT (fneg RC:$rs1)), (SgnJN $rs1, $rs1)>;
+  def : Pat<(VT (fabs RC:$rs1)), (SgnJX $rs1, $rs1)>;
+  def : Pat<(VT (fcopysign RC:$rs1, (VT RC:$rs2))), (SgnJ $rs1, $rs2)>;
+
+  // .r forms: one operand is a scalar broadcast to both lanes.
+  def : Pat<(VT (any_fadd RC:$rs1, (VT (splat_vector ScalarOp:$rs2)))),
+            (AddR $rs1, $rs2)>;
+  def : Pat<(VT (any_fsub RC:$rs1, (VT (splat_vector ScalarOp:$rs2)))),
+            (SubR $rs1, $rs2)>;
+  def : Pat<(VT (any_fmul RC:$rs1, (VT (splat_vector ScalarOp:$rs2)))),
+            (MulR $rs1, $rs2)>;
+  def : Pat<(VT (any_fma RC:$rs1, (VT (splat_vector ScalarOp:$rs2)), RC:$rd)),
+            (MacR $rd, $rs1, $rs2)>;
+  def : Pat<(VT (fminnum RC:$rs1, (VT (splat_vector ScalarOp:$rs2)))),
+            (MinR $rs1, $rs2)>;
+  def : Pat<(VT (fmaxnum RC:$rs1, (VT (splat_vector ScalarOp:$rs2)))),
+            (MaxR $rs1, $rs2)>;
+
+  // The splat itself (when it is not folded into a .r form): pv.pack.h of
+  // the scalar with itself. The other build_vectors are lowered on v2i16.
+  def : Pat<(VT (splat_vector ScalarOp:$rs1)),
+            (COPY_TO_REGCLASS
+               (PV_PACK_H (INSERT_SUBREG (XLenVT (IMPLICIT_DEF)), ScalarOp:$rs1,
+                                         sub_16),
+                          (INSERT_SUBREG (XLenVT (IMPLICIT_DEF)), ScalarOp:$rs1,
+                                         sub_16)),
+               RC)>;
+}
+
+let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx] in
+defm : XpulpVFPats<v2f16, GPRAV2F16, FPR16INX, "_H_INX">;
+
+// Packed bfloat16 (v2bf16, GCC's v2ah) with the .ah forms: the same set of
+// operations, for the same reasons. The .ah instructions always round to
+// nearest-even, like the scalar .ah ones (no rounding-mode field), and
+// vfmac.ah rounds once (GVSoC rv32Xfvec.hpp: VF_OP3(mac, madd_round, ah)).
+let Predicates = [HasVendorXpulpfvec, HasVendorXpulpf16alt] in
+defm : XpulpVFPats<v2bf16, GPRAV2BF16, FPR16AHINX, "_AH_INX">;
+
+// v2f16 and v2bf16 are the same 32 bits as i32 / v2i16 / v4i8 in the same
+// GPR: a bitcast is a register class change. f32 <-> v2f16 / v2bf16 are in
+// RISCVInstrInfoXpulp.td, with the other packed vectors.
+let Predicates = [HasVendorXpulpfvec] in {
+foreach VTRC = [[v2f16, GPRAV2F16], [v2bf16, GPRAV2BF16]] in {
+  defvar VT = !cast<ValueType>(VTRC[0]);
+  defvar RC = !cast<RegisterClass>(VTRC[1]);
+  def : Pat<(VT (bitconvert (i32 GPR:$rs1))), (COPY_TO_REGCLASS GPR:$rs1, RC)>;
+  def : Pat<(i32 (bitconvert (VT RC:$rs1))), (COPY_TO_REGCLASS RC:$rs1, GPR)>;
+  def : Pat<(VT (bitconvert (v2i16 GPRAV2:$rs1))),
+            (COPY_TO_REGCLASS GPRAV2:$rs1, RC)>;
+  def : Pat<(v2i16 (bitconvert (VT RC:$rs1))),
+            (COPY_TO_REGCLASS RC:$rs1, GPRAV2)>;
+  def : Pat<(VT (bitconvert (v4i8 GPRAV4:$rs1))),
+            (COPY_TO_REGCLASS GPRAV4:$rs1, RC)>;
+  def : Pat<(v4i8 (bitconvert (VT RC:$rs1))),
+            (COPY_TO_REGCLASS RC:$rs1, GPRAV4)>;
+}
+def : Pat<(v2bf16 (bitconvert (v2f16 GPRAV2F16:$rs1))),
+          (COPY_TO_REGCLASS GPRAV2F16:$rs1, GPRAV2BF16)>;
+def : Pat<(v2f16 (bitconvert (v2bf16 GPRAV2BF16:$rs1))),
+          (COPY_TO_REGCLASS GPRAV2BF16:$rs1, GPRAV2F16)>;
+}
+
+// The packed conversion builtins (GAP9 GCC: one vfcvt each). The pairs are
+// their 32 bits in a GPR; the to-int forms round with frm and saturate, the
+// .ah forms round to nearest-even.
+class PulpVFCvtPat<Intrinsic Intr, Instruction Inst>
+    : Pat<(i32 (Intr (i32 GPR:$rs1))), (Inst GPR:$rs1)>;
+let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx] in {
+def : PulpVFCvtPat<int_riscv_pulp_v2hftov2hi, VFCVT_X_H_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hftov2hi_u, VFCVT_XU_H_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2hf, VFCVT_H_X_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2hf_u, VFCVT_H_XU_INX>;
+}
+let Predicates = [HasVendorXpulpfvec, HasVendorXpulpf16alt] in {
+def : PulpVFCvtPat<int_riscv_pulp_v2ohftov2hi, VFCVT_X_AH_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2ohftov2hi_u, VFCVT_XU_AH_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2ohf, VFCVT_AH_X_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2hitov2ohf_u, VFCVT_AH_XU_INX>;
+}
+let Predicates = [HasVendorXpulpfvec, HasStdExtZhinx, HasVendorXpulpf16alt] in {
+def : PulpVFCvtPat<int_riscv_pulp_v2hftov2ohf, VFCVT_AH_H_INX>;
+def : PulpVFCvtPat<int_riscv_pulp_v2ohftov2hf, VFCVT_H_AH_INX>;
 }

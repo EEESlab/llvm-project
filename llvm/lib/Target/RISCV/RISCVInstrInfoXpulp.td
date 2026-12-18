@@ -112,6 +112,17 @@ def bitFieldWidth       : TImmLeaf<XLenVT, [{ return Imm >= 1 && Imm <= 32; }]>;
 // Operand and SDNode transformation definitions.
 //===----------------------------------------------------------------------===//
 
+// Fields of the mask of p.extract[u]r (width-1 in bits 9:5, offset in bits
+// 4:0), as the immediates of p.extract[u].
+def extInsMaskWidthMinus1 : SDNodeXForm<imm, [{
+  return CurDAG->getTargetConstant((N->getZExtValue() >> 5) & 0x1f, SDLoc(N),
+                                   N->getValueType(0));
+}]>;
+def extInsMaskOffset : SDNodeXForm<imm, [{
+  return CurDAG->getTargetConstant(N->getZExtValue() & 0x1f, SDLoc(N),
+                                   N->getValueType(0));
+}]>;
+
 def trailing1sPlus1_pulp : SDNodeXForm<imm, [{
   return CurDAG->getTargetConstant(
                           countr_one<uint32_t>(N->getSExtValue()) + 1,
@@ -1639,6 +1650,22 @@ def : Pat<(dotup_sc_b GPRAV4:$rs1, simm6:$sci),
 
 def : PatV2V2<dotsp_h , PV_DOTSP_H>;
 
+// The dot products formed by combineGPRSIMDDotp (riscv_dotsp...),
+// accumulated when added to an i32
+multiclass PatPulpDotp<SDPatternOperator Op, string inst> {
+  def : PatV2V2<Op, !cast<RVInst>("PV_" # inst # "_H")>;
+  def : PatV4V4<Op, !cast<RVInst>("PV_" # inst # "_B")>;
+  def : Pat<(add (i32 GPR:$rd), (Op GPRAV2:$rs1, GPRAV2:$rs2)),
+            (!cast<RVInst>("PV_S" # inst # "_H") (i32 GPR:$rd), GPRAV2:$rs1,
+                                                 GPRAV2:$rs2)>;
+  def : Pat<(add (i32 GPR:$rd), (Op GPRAV4:$rs1, GPRAV4:$rs2)),
+            (!cast<RVInst>("PV_S" # inst # "_B") (i32 GPR:$rd), GPRAV4:$rs1,
+                                                 GPRAV4:$rs2)>;
+}
+defm : PatPulpDotp<riscv_dotsp,  "DOTSP">;
+defm : PatPulpDotp<riscv_dotup,  "DOTUP">;
+defm : PatPulpDotp<riscv_dotusp, "DOTUSP">;
+
 def : Pat<(dotsp_sc_h GPRAV2:$rs1, (sext_inreg (i32 GPR:$rs2), i16)),
           (PV_DOTSP_SC_H GPRAV2:$rs1, (i32 GPR:$rs2))>;
 
@@ -1765,12 +1792,13 @@ def : Pat<(v4i8 (bitconvert (i32 GPR:$rs1))), (v4i8 GPRAV4:$rs1)>;
 def : Pat<(i32 (bitconvert GPRAV2:$rs1)), (i32 (i32 GPR:$rs1))>;
 def : Pat<(i32 (bitconvert GPRAV4:$rs1)), (i32 (i32 GPR:$rs1))>;
 
-// Bitcasts between f32 and the GPR-held packed vectors (v2i16, v4i8; v2f16 and
-// v2bf16 are legalized to v2i16). They mirror the upstream f32 <-> i32 bitcast
+// Bitcasts between f32 and the GPR-held packed vectors (v2i16, v4i8, and
+// v2f16 / v2bf16 with Xpulpfvec). They mirror the upstream f32 <-> i32 bitcast
 // patterns in RISCVInstrInfoF.td: with F the float sits in an F register and
 // needs fmv.x.w / fmv.w.x, with Zfinx it already sits in the GPR (sub_32 of
 // the X register) and the bitcast is only a register class change.
-foreach VTRC = [[v2i16, GPRAV2], [v4i8, GPRAV4]] in {
+foreach VTRC = [[v2i16, GPRAV2], [v4i8, GPRAV4], [v2f16, GPRAV2F16],
+                 [v2bf16, GPRAV2BF16]] in {
   defvar VT = !cast<ValueType>(VTRC[0]);
   defvar RC = !cast<RegisterClass>(VTRC[1]);
   let Predicates = [HasPULPExtV2, HasStdExtF, IsRV32] in {
@@ -2033,6 +2061,18 @@ def : Pat<(int_riscv_pulp_bextractu (i32 GPR:$rs1), bitFieldWidth:$size, tuimm5:
           (P_EXTRACTU (i32 GPR:$rs1), (minus1 imm:$size), tuimm5:$shift)>;
 def : PatGprGpr<int_riscv_pulp_bextractu_r, P_EXTRACTUR>;
 
+// p.extract[u]r with a constant mask (e.g. ExtInsMaskFast(size, off) with
+// constants, or an offset made constant by loop unrolling) is the immediate
+// form: the instruction reads width-1 from rs2[9:5] and the offset from
+// rs2[4:0] and ignores the other bits, so the fields of the constant are the
+// immediates, without the li of the mask.
+def : Pat<(int_riscv_pulp_bextract_r (i32 GPR:$rs1), (i32 imm:$mask)),
+          (P_EXTRACT (i32 GPR:$rs1), (extInsMaskWidthMinus1 imm:$mask),
+                     (extInsMaskOffset imm:$mask))>;
+def : Pat<(int_riscv_pulp_bextractu_r (i32 GPR:$rs1), (i32 imm:$mask)),
+          (P_EXTRACTU (i32 GPR:$rs1), (extInsMaskWidthMinus1 imm:$mask),
+                      (extInsMaskOffset imm:$mask))>;
+
 def : Pat<(int_riscv_pulp_binsert (i32 GPR:$rd), shiftedFlippedMask,
                                   (i32 GPR:$rs1), shiftedMask:$srcMask, tuimm5:$shift),
           (P_INSERT (i32 GPR:$rd), (i32 GPR:$rs1), (maskWidthMinus1 imm:$srcMask), tuimm5:$shift)>;
@@ -2134,6 +2174,12 @@ def PV_CPLXMUL_H_I      : Pulp_ALU_rr_wb<0b0101011, 0b000, OPC_OP_V, "pv.cplxmul
 def PV_CPLXMUL_H_I_DIV2 : Pulp_ALU_rr_wb<0b0101011, 0b010, OPC_OP_V, "pv.cplxmul.h.i.div2", GPRAV2>;
 def PV_CPLXMUL_H_I_DIV4 : Pulp_ALU_rr_wb<0b0101011, 0b100, OPC_OP_V, "pv.cplxmul.h.i.div4", GPRAV2>;
 def PV_CPLXMUL_H_I_DIV8 : Pulp_ALU_rr_wb<0b0101011, 0b110, OPC_OP_V, "pv.cplxmul.h.i.div8", GPRAV2>;
+
+// pv.pack.h.h rd, rs1, rs2: rd = {rs1[31:16], rs2[31:16]} (the high-half
+// counterpart of pv.pack.h, which packs the low halves). GVSoC
+// gap9_VEC_PACK_SC_H_16 / lib_VEC_PACK_SC_H_16; encoding from GAP9 GNU as.
+// Used to select the two-input v2i16/v2f16 shuffle <1,3>.
+def PV_PACK_H_H : Pulp_ALU_rr<0b1101001, 0b000, OPC_OP_V, "pv.pack.h.h", GPR, GPR, GPRAV2>;
 } // Predicates = [IsRV32, HasVendorXgap9], DecoderNamespace = "RV32Xgap9"
 
 // Builtins (element 0 = bits 15:0 = real part, element 1 = imaginary part).

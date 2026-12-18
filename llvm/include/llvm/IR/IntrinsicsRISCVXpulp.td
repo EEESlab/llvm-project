@@ -214,9 +214,10 @@ let TargetPrefix = "riscv" in {
                              [IntrNoMem, ImmArg<ArgIndex<1>>, ImmArg<ArgIndex<2>>]>;
   defm clipu_r : PulpBinary32;
 
-  // Task 20/F043: GAP9 GCC accepts an immediate of the mul/mac N/RN and
-  // clip/clipu builtins that becomes constant only after optimisation (a
-  // local variable, a parameter of an inlined function). Clang emits these
+  // Task 20/F043: GAP9 GCC accepts an immediate of the mul/mac N/RN,
+  // clip/clipu and bextract/bextractu builtins that becomes constant only
+  // after optimisation (a local variable, a parameter of an inlined function,
+  // an induction variable of an unrolled loop). Clang emits these
   // variants, with the same operands but no ImmArg, when such an argument is
   // not an integer constant expression. Instruction selection
   // (RISCVISelLowering) turns them into the intrinsics above once the operand
@@ -237,6 +238,8 @@ let TargetPrefix = "riscv" in {
   }
   defm clip : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
   defm clipu : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
+  defm bextract : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
+  defm bextractu : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
 
   // PULP Memory Intrinsics
 
@@ -246,17 +249,43 @@ let TargetPrefix = "riscv" in {
                       [IntrReadMem, ReadOnly<ArgIndex<0>>,
                       NoCapture<ArgIndex<0>>]>;
 
-  defm OffsetedRead : PulpReadMemIntrinsic;
-  defm OffsetedReadHalf : PulpReadMemIntrinsic;
-  defm OffsetedReadByte : PulpReadMemIntrinsic;
   defm read_base_off : PulpReadMemIntrinsic;
-  defm read_base_off_v : PulpReadMemIntrinsic;
 
-  multiclass PulpWriteMemIntrinsic
-      : PulpIntrinsic<[],
-                      [llvm_i32_ty, llvm_ptr_ty, llvm_i32_ty],
-                      [IntrWriteMem, WriteOnly<ArgIndex<1>>,
-                      NoCapture<ArgIndex<1>>]>;
+  // No ClangBuiltin: clang emits __builtin_pulp_OffsetedRead{,Half,Byte} and
+  // read_base_off_v as volatile loads (see EmitRISCVBuiltinExpr), as GAP9 GCC
+  // does (read_base_off is not volatile in GCC either and keeps its mapping).
+  // They are PMSIS GAP_READ/PMU_READ, the accessors of memory-mapped
+  // peripheral registers, polled in busy-wait loops (e.g. the PICL access of
+  // pi_pmu_voltage_set). These intrinsics only read memory, so LICM hoists
+  // them out of a loop that writes nothing and the poll never ends on
+  // silicon.
+  multiclass PulpVolatileReadMemIntrinsic {
+    def int_riscv_pulp_ #NAME
+        : Intrinsic<[llvm_i32_ty], [llvm_ptr_ty, llvm_i32_ty],
+                    [IntrReadMem, ReadOnly<ArgIndex<0>>,
+                     NoCapture<ArgIndex<0>>]>;
+  }
+
+  defm OffsetedRead : PulpVolatileReadMemIntrinsic;
+  defm OffsetedReadHalf : PulpVolatileReadMemIntrinsic;
+  defm OffsetedReadByte : PulpVolatileReadMemIntrinsic;
+  defm read_base_off_v : PulpVolatileReadMemIntrinsic;
+
+  // No ClangBuiltin: clang emits __builtin_pulp_OffsetedWrite{,Half,Byte},
+  // write_base_off{,_v} and OffsetedWritePtr as volatile stores (see
+  // EmitRISCVBuiltinExpr). They are PMSIS GAP_WRITE/GAP_WRITE_VOL/
+  // GAP_WRITE_PTR, the accessors of memory-mapped peripheral registers: the
+  // cluster DMA command FIFO takes the same word twice for a 2D copy with
+  // stride == length. These intrinsics only write memory, so EarlyCSE merges
+  // two identical calls with nothing in between (upstream #145474, LLVM 21)
+  // and the FIFO loses a word. They cannot be IntrHasSideEffects either: the
+  // P_S*_rr stores they select have hasSideEffects = 0.
+  multiclass PulpWriteMemIntrinsic {
+    def int_riscv_pulp_ #NAME
+        : Intrinsic<[], [llvm_i32_ty, llvm_ptr_ty, llvm_i32_ty],
+                    [IntrWriteMem, WriteOnly<ArgIndex<1>>,
+                     NoCapture<ArgIndex<1>>]>;
+  }
 
   defm OffsetedWrite : PulpWriteMemIntrinsic;
   defm OffsetedWriteHalf : PulpWriteMemIntrinsic;
@@ -324,9 +353,9 @@ let TargetPrefix = "riscv" in {
   // write any memory and is not willreturn, so IR passes never delete it as a
   // dead store, and the selected store has no memory operand, so machine
   // passes keep it and keep it ordered with every other memory access.
+  // Not mapped to the builtin either (volatile store, as above).
   def int_riscv_pulp_OffsetedWritePtr
-    : ClangBuiltin<"__builtin_pulp_OffsetedWritePtr">,
-      Intrinsic<[],
+    : Intrinsic<[],
                 [llvm_ptr_ty, llvm_ptr_ty, llvm_i32_ty],
                 [IntrWriteMem, WriteOnly<ArgIndex<1>>, NoCapture<ArgIndex<1>>]>;
 
@@ -412,4 +441,25 @@ let TargetPrefix = "riscv" in {
   defm f16altmin2 : PulpBinary32;
   defm v2hftov2ohf : PulpUnary32;
   defm v2ohftov2hf : PulpUnary32;
+  // Scalar half to int32 with a fixed rounding mode (rmm, rdn, rup),
+  // saturating like fcvt.w.h; lowered like rintsf2. The bfloat16 forms
+  // (rintohf2, ...) are fpext to float and rintsf2, in clang, as GAP9 GCC
+  // (the .ah conversions have no rounding-mode field).
+  defm rinthf2 : PulpIntrinsic<[llvm_i32_ty], [llvm_half_ty],
+                               [IntrNoMem, IntrSpeculatable]>;
+  defm rdownhf2 : PulpIntrinsic<[llvm_i32_ty], [llvm_half_ty],
+                                [IntrNoMem, IntrSpeculatable]>;
+  defm ruphf2 : PulpIntrinsic<[llvm_i32_ty], [llvm_half_ty],
+                              [IntrNoMem, IntrSpeculatable]>;
+  // Packed half / bfloat16 <-> packed short, one vfcvt each (the pairs are
+  // their 32 bits). The to-int forms round with frm and saturate, which no
+  // generic operation does; selected in RISCVInstrInfoXpulpfloat.td.
+  defm v2hftov2hi : PulpUnary32;
+  defm v2hftov2hi_u : PulpUnary32;
+  defm v2hitov2hf : PulpUnary32;
+  defm v2hitov2hf_u : PulpUnary32;
+  defm v2ohftov2hi : PulpUnary32;
+  defm v2ohftov2hi_u : PulpUnary32;
+  defm v2hitov2ohf : PulpUnary32;
+  defm v2hitov2ohf_u : PulpUnary32;
 }

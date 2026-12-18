@@ -365,6 +365,18 @@ static DecodeStatus DecodeGPRAV2RegisterClass(MCInst &Inst, uint64_t RegNo,
   return DecodeGPRRegisterClass(Inst, RegNo, Address, Decoder);
 }
 
+static DecodeStatus DecodeGPRAV2BF16RegisterClass(
+    MCInst &Inst, uint64_t RegNo, uint64_t Address,
+    const MCDisassembler *Decoder) {
+  return DecodeGPRRegisterClass(Inst, RegNo, Address, Decoder);
+}
+
+static DecodeStatus DecodeGPRAV2F16RegisterClass(
+    MCInst &Inst, uint64_t RegNo, uint64_t Address,
+    const MCDisassembler *Decoder) {
+  return DecodeGPRRegisterClass(Inst, RegNo, Address, Decoder);
+}
+
 static DecodeStatus DecodeGPRAV4RegisterClass(MCInst &Inst, uint64_t RegNo,
                                                uint64_t Address,
                                                const MCDisassembler *Decoder) {

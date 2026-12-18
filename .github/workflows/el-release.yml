@@ -1,0 +1,239 @@
+# EL LLVM: build, test, package and release.
+#
+# When it runs (the release branch is el-release, protected: it changes only
+# through a merged pull request or a push by a bypass actor, see
+# el_gap/ci/RELEASING.md):
+#   - a pull request into el-release: build, test and package (artifacts of
+#     the run), no release;
+#   - a push to el-release (a merged pull request, a bypass push, or the
+#     creation of the branch): build, test, package and publish the release;
+#   - by hand, from the Actions tab ("Run workflow") or `gh workflow run`,
+#     with the inputs below.
+# It builds clang + lld for RISC-V, runs the GAP9
+# lit tests (el_gap/ci/lit-paths.txt; known failures in known-failures.txt),
+# builds the runtime libraries with that clang (el_gap/ci/runtimes.sh: newlib,
+# compiler-rt builtins, libc++; no GCC), packages the toolchain and, if the
+# tests passed and "release" is set,
+# publishes the GitHub release el-llvm-<version>-<commit12> with two assets
+# and a description (el_gap/ci/release-notes.sh: the commands to install, update
+# and use it, and the commits since the previous release):
+#   el-llvm-<version>-<commit12>-linux-x86_64.tar.gz (+ .sha256)  the toolchain
+#   install.sh  the installer: it downloads the release and installs it
+#               (curl -fsSL .../releases/latest/download/install.sh | bash)
+# The same two files are attached to the run as artifacts (14 days).
+#
+# The build runs in an Ubuntu 22.04 container so the binaries need only
+# glibc 2.35. A cold build can take longer than the 6 h limit of a hosted
+# runner: the build then stops at 300 min, the ccache is saved, and
+# "Re-run failed jobs" continues from it. Scripts: el_gap/ci/ (README.md there).
+name: EL LLVM release
+
+on:
+  push:
+    branches: [el-release]
+  pull_request:
+    branches: [el-release]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build (empty = the branch this run uses)
+        required: false
+        default: ''
+      version:
+        description: Release number (empty = el_gap/ci/VERSION); the package is <version>-<commit12>
+        required: false
+        default: ''
+      release:
+        description: Publish the GitHub release (off = build, test and package only)
+        type: boolean
+        default: true
+      prerelease:
+        description: Mark the release as a pre-release (el-llvm update skips it without --pre)
+        type: boolean
+        default: false
+      changes_since:
+        description: Ref the change list starts from (empty = the previous el-llvm release; e.g. xcv_extended for the first one)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# One run per ref at a time. A new push to a pull request cancels its running
+# build; releases (pushes to el-release, manual runs) wait for each other.
+concurrency:
+  group: el-release-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build, test and package
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 355
+    env:
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPILERCHECK: content
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            build-essential cmake ninja-build python3 lld ccache git ca-certificates xz-utils zstd curl
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+
+      - name: Version
+        id: version
+        # Paths come from $GITHUB_WORKSPACE: in a container job the
+        # github.workspace expression is the host path, not the container's.
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sha=$(git rev-parse HEAD)
+          rel=${INPUT_VERSION:-$(cat el_gap/ci/VERSION)}
+          case $rel in ''|*[!0-9A-Za-z.]*) echo "bad version '$rel' (digits, letters and dots only)"; exit 1;; esac
+          v="$rel-$(echo "$sha" | cut -c1-12)"
+          {
+            echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "BUILD_DIR=$GITHUB_WORKSPACE/build"
+            echo "DIST_DIR=$GITHUB_WORKSPACE/dist"
+          } >> "$GITHUB_ENV"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "EL LLVM $v from $sha"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: el-ccache-${{ steps.version.outputs.sha }}
+          restore-keys: el-ccache-
+
+      - name: Build
+        # Stop the build before the job limit so the ccache below is still
+        # saved; a re-run then continues from it.
+        run: |
+          ccache -z
+          SHA=${{ steps.version.outputs.sha }} VERSION=${{ steps.version.outputs.version }} \
+            el_gap/ci/build.sh "$BUILD_DIR" 300m
+          ccache -s
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: el-ccache-${{ steps.version.outputs.sha }}
+
+      - name: Test
+        run: el_gap/ci/test.sh "$BUILD_DIR" "$DIST_DIR/test"
+
+      - name: Build the runtimes
+        # newlib libc/libm, compiler-rt builtins and libc++, built with the
+        # clang above: no GCC (riscv-newlib is fetched at a pinned commit).
+        run: |
+          el_gap/ci/runtimes.sh "$BUILD_DIR" "$GITHUB_WORKSPACE/runtimes"
+          echo "RUNTIMES=$GITHUB_WORKSPACE/runtimes" >> "$GITHUB_ENV"
+
+      - name: Package
+        run: |
+          SHA=${{ steps.version.outputs.sha }} VERSION=${{ steps.version.outputs.version }} \
+            el_gap/ci/package.sh "$BUILD_DIR" "$DIST_DIR"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lit-results
+          path: dist/test/lit.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload toolchain
+        uses: actions/upload-artifact@v4
+        with:
+          name: el-llvm-${{ steps.version.outputs.version }}-linux-x86_64
+          path: |
+            dist/el-llvm-*-linux-x86_64.tar.gz
+            dist/el-llvm-*-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: install.sh
+          path: dist/install.sh
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Release
+    needs: build
+    # a push to el-release always releases, a manual run when "release" is on,
+    # a pull request never
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download toolchain
+        uses: actions/download-artifact@v4
+        with:
+          name: el-llvm-${{ needs.build.outputs.version }}-linux-x86_64
+          path: dist
+
+      - name: Download installer
+        uses: actions/download-artifact@v4
+        with:
+          name: install.sh
+          path: dist
+
+      - name: Check out the release scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          sparse-checkout: el_gap/ci
+          path: src
+
+      - name: Release notes
+        # What it is, the commands to install, update and use it, and the
+        # commits since the previous release (el_gap/ci/release-notes.sh).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA: ${{ needs.build.outputs.sha }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          SINCE: ${{ inputs.changes_since }}
+        run: |
+          src/el_gap/ci/release-notes.sh "el-llvm-$VERSION" "$SHA" "$SINCE" > notes.md
+          cat notes.md
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA: ${{ needs.build.outputs.sha }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          tag="el-llvm-$VERSION"
+          flags=()
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+              --target "$SHA" --title "EL LLVM $VERSION" --notes-file notes.md
+          fi

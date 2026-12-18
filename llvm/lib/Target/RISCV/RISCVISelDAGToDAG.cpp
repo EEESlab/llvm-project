@@ -58,15 +58,61 @@ void RISCVDAGToDAGISel::PreprocessISelDAG() {
       // Convert integer SPLAT_VECTOR to VMV_V_X_VL and floating-point
       // SPLAT_VECTOR to VFMV_V_F_VL to reduce isel burden.
       MVT VT = N->getSimpleValueType(0);
+      SDLoc DL(N);
+      // GAP9 Xpulpfvec v2f16 / v2bf16 live in a GPR: their splat_vector is
+      // selected as is (RISCVInstrInfoXpulpfloat.td, the .r forms and
+      // pv.pack.h). A constant splat is the 32-bit immediate of the two lanes.
+      if ((VT == MVT::v2f16 && Subtarget->hasPULPV2F16()) ||
+          (VT == MVT::v2bf16 && Subtarget->hasPULPV2BF16())) {
+        if (auto *C = dyn_cast<ConstantFPSDNode>(N->getOperand(0))) {
+          uint64_t Bits = C->getValueAPF().bitcastToAPInt().getZExtValue();
+          Result = CurDAG->getBitcast(
+              VT, CurDAG->getConstant(Bits | (Bits << 16), DL,
+                                      Subtarget->getXLenVT()));
+        }
+        break;
+      }
       unsigned Opc =
           VT.isInteger() ? RISCVISD::VMV_V_X_VL : RISCVISD::VFMV_V_F_VL;
-      SDLoc DL(N);
       SDValue VL = CurDAG->getRegister(RISCV::X0, Subtarget->getXLenVT());
       SDValue Src = N->getOperand(0);
       if (VT.isInteger())
         Src = CurDAG->getNode(ISD::ANY_EXTEND, DL, Subtarget->getXLenVT(),
                               N->getOperand(0));
       Result = CurDAG->getNode(Opc, DL, VT, CurDAG->getUNDEF(VT), Src, VL);
+      break;
+    }
+    case ISD::BUILD_VECTOR: {
+      // PULP Xpulpv2: a constant v2i16 / v4i8 BUILD_VECTOR is one 32-bit
+      // immediate in a GPR, as GAP9 GCC materializes it. Selected as is it
+      // would be pv.pack.h / pv.packhi.b + pv.packlo.b of the elements, each
+      // in its own register: with the constants rebuilt in every block that
+      // uses them (SelectionDAG is per block) and the tied pv.packlo.b not
+      // hoisted by MachineLICM, a loop body pays for them on every iteration
+      // (e.g. the C0..C3 byte selectors of the SQ8 average pooling kernels).
+      MVT VT = N->getSimpleValueType(0);
+      if (!Subtarget->hasPULPExtV2() || (VT != MVT::v2i16 && VT != MVT::v4i8))
+        break;
+      unsigned EltBits = VT.getScalarSizeInBits();
+      uint64_t Bits = 0;
+      bool AllConst = true;
+      for (unsigned I = 0, E = N->getNumOperands(); I != E; ++I) {
+        SDValue Op = N->getOperand(I);
+        if (Op.isUndef())
+          continue;
+        auto *C = dyn_cast<ConstantSDNode>(Op);
+        if (!C) {
+          AllConst = false;
+          break;
+        }
+        Bits |= (C->getZExtValue() & maskTrailingOnes<uint64_t>(EltBits))
+                << (I * EltBits);
+      }
+      if (!AllConst)
+        break;
+      Result = CurDAG->getBitcast(
+          VT, CurDAG->getConstant(SignExtend64<32>(Bits), SDLoc(N),
+                                  Subtarget->getXLenVT()));
       break;
     }
     case RISCVISD::SPLAT_VECTOR_SPLIT_I64_VL: {
@@ -1666,6 +1712,29 @@ bool RISCVDAGToDAGISel::tryPulpVectorShuffle(SDNode *Node) {
     SDValue Imm = CurDAG->getTargetConstant(imm, SDLoc(Node), MVT::i32);
     ReplaceNode(Node, CurDAG->getMachineNode(Opcode, DL, VT, Vec0, Imm));
     return true;
+  }
+
+  // Two-input v2i16 shuffles taking the same half of each lane: pv.pack.h
+  // (low halves) and, on GAP9, pv.pack.h.h (high halves) do them in one
+  // non-destructive instruction, where pv.shuffle2.h needs the selector in a
+  // register and ties rD (a copy when Vec0 stays live, as in complex
+  // multiplies). pv.pack.h{.h} rd, rs1, rs2 puts rs1's half in lane 1 and
+  // rs2's in lane 0. An undef lane takes the parity of the other one.
+  if (VT == MVT::v2i16) {
+    int M0 = Shuffle->getMaskElt(0), M1 = Shuffle->getMaskElt(1);
+    if (M0 < 0)
+      M0 = M1 < 0 ? 0 : (M1 & 1);
+    if (M1 < 0)
+      M1 = 2 | (M0 & 1);
+    bool Hi = M0 & 1;
+    if ((M1 & 1) == Hi && (!Hi || Subtarget->hasVendorXgap9())) {
+      SDValue Lane0 = M0 < 2 ? Vec0 : Vec1;
+      SDValue Lane1 = M1 < 2 ? Vec0 : Vec1;
+      ReplaceNode(Node, CurDAG->getMachineNode(Hi ? RISCV::PV_PACK_H_H
+                                                  : RISCV::PV_PACK_H,
+                                               DL, VT, Lane1, Lane0));
+      return true;
+    }
   }
 
   // pv.shuffle2.{h,b} rD, rs1, rs2: result lane i is lane (rs2[i] mod N) of

@@ -164,6 +164,13 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     addRegisterClass(MVT::v2i16, &RISCV::GPRAV2RegClass);
     addRegisterClass(MVT::v4i8, &RISCV::GPRAV4RegClass);
   }
+  // GAP9 Xpulpfvec: packed 2 x binary16 (GCC's v2h) and 2 x bfloat16 (GCC's
+  // v2ah) in a GPR. The .h forms need Zhinx (binary16 lanes), the .ah forms
+  // Xpulpf16alt (bfloat16 lanes).
+  if (Subtarget.hasPULPV2F16())
+    addRegisterClass(MVT::v2f16, &RISCV::GPRAV2F16RegClass);
+  if (Subtarget.hasPULPV2BF16())
+    addRegisterClass(MVT::v2bf16, &RISCV::GPRAV2BF16RegClass);
 
   static const MVT::SimpleValueType BoolVecVTs[] = {
       MVT::nxv1i1,  MVT::nxv2i1,  MVT::nxv4i1, MVT::nxv8i1,
@@ -1182,17 +1189,70 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
       setOperationAction({ISD::MULHS, ISD::MULHU}, VT, Expand);
     }
 
-    setLoadExtAction(ISD::EXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
-    setLoadExtAction(ISD::SEXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
-    setLoadExtAction(ISD::ZEXTLOAD, MVT::v2i16, MVT::v2i8, Expand);
-
-    setTruncStoreAction(MVT::v2i16, MVT::v2i8, Expand);
+    // No extending loads or truncating stores of the packed vectors (e.g.
+    // v2i16 <-> v2i8, or the v4i8 <-> v4i1 of a vectorized mask stored to
+    // the stack to be bitcast), as for XCVsimd: they are scalarized.
+    for (MVT VT : {MVT::v2i16, MVT::v4i8})
+      for (MVT OtherVT : MVT::integer_fixedlen_vector_valuetypes()) {
+        setTruncStoreAction(VT, OtherVT, Expand);
+        setLoadExtAction({ISD::EXTLOAD, ISD::SEXTLOAD, ISD::ZEXTLOAD}, VT,
+                         OtherVT, Expand);
+      }
 
     setTargetDAGCombine(ISD::BR);
 
     setBooleanVectorContents(ZeroOrNegativeOneBooleanContent);
   }
 
+  // GAP9 Xpulpfvec v2f16 and v2bf16 (RISCVInstrInfoXpulpfloat.td): only what
+  // the packed .h / .ah instructions do is Legal; everything else is
+  // expanded, i.e. unrolled into the scalar Zhinx / Xpulpf16alt
+  // instructions, as before they were legal types. The lane operations are
+  // done on v2i16 (lowerPULPV2F16LaneOp). Loads, stores and scalar-condition
+  // selects are those of the i32 in the GPR, like v2i16 (so p.lw
+  // post-increment loads apply too).
+  for (MVT VT : {MVT::v2f16, MVT::v2bf16}) {
+    if (VT == MVT::v2f16 ? !Subtarget.hasPULPV2F16()
+                         : !Subtarget.hasPULPV2BF16())
+      continue;
+    for (unsigned Op = 0; Op < ISD::BUILTIN_OP_END; ++Op)
+      setOperationAction(Op, VT, Expand);
+    // SPLAT_VECTOR is the canonical splat (the DAG combiner turns a splat
+    // BUILD_VECTOR into it): the scalar operand of the .r instructions.
+    setOperationAction({ISD::UNDEF, ISD::FREEZE, ISD::BITCAST,
+                        ISD::SPLAT_VECTOR},
+                       VT, Legal);
+    setOperationAction({ISD::FADD, ISD::FSUB, ISD::FMUL, ISD::FMA,
+                        ISD::STRICT_FADD, ISD::STRICT_FSUB, ISD::STRICT_FMUL,
+                        ISD::STRICT_FMA, ISD::FMINNUM, ISD::FMAXNUM, ISD::FNEG,
+                        ISD::FABS, ISD::FCOPYSIGN},
+                       VT, Legal);
+    setOperationAction({ISD::BUILD_VECTOR, ISD::SCALAR_TO_VECTOR,
+                        ISD::EXTRACT_VECTOR_ELT,
+                        ISD::INSERT_VECTOR_ELT, ISD::VECTOR_SHUFFLE},
+                       VT, Custom);
+    setOperationPromotedToType(ISD::LOAD, VT, MVT::i32);
+    setOperationPromotedToType(ISD::STORE, VT, MVT::i32);
+    setOperationPromotedToType(ISD::SELECT, VT, MVT::i32);
+    // As for v2i16: the post-increment p.lw / p.sw are formed on the i32
+    // the access is promoted to (getPostIndexedAddressParts takes no
+    // vector), but Legal here tells LoopStrengthReduce (isIndexedLoadLegal)
+    // that the access can post-increment its pointer. Without it, LSR
+    // narrows a too complex search space (NarrowSearchSpaceByFilterPostInc
+    // skips these uses) into one shared index plus an add per pointer.
+    setIndexedLoadAction(ISD::POST_INC, VT, Legal);
+    setIndexedStoreAction(ISD::POST_INC, VT, Legal);
+    // v2i16 <-> v2f16 / v2bf16 conversions take their action from the v2i16
+    // side (the integer operand of [SU]INT_TO_FP, the result of
+    // FP_TO_[SU]INT), which defaults to Legal; vfcvt is not selected, unroll
+    // them.
+    setOperationAction({ISD::SINT_TO_FP, ISD::UINT_TO_FP, ISD::FP_TO_SINT,
+                        ISD::FP_TO_UINT, ISD::FP_TO_SINT_SAT,
+                        ISD::FP_TO_UINT_SAT, ISD::STRICT_SINT_TO_FP,
+                        ISD::STRICT_UINT_TO_FP, ISD::STRICT_FP_TO_SINT,
+                        ISD::STRICT_FP_TO_UINT},
+                       MVT::v2i16, Expand);
+  }
 
   if (Subtarget.hasStdExtZalrsc()) {
     setMaxAtomicSizeInBitsSupported(Subtarget.getXLen());
@@ -2284,6 +2344,10 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
                        ISD::AND, ISD::OR, ISD::XOR, ISD::SETCC, ISD::SELECT,
                        ISD::SRA});
   setTargetDAGCombine(ISD::SIGN_EXTEND_INREG);
+  // GPR SIMD dot products (combineGPRSIMDDotp)
+  if ((Subtarget.hasPULPExtV2() || Subtarget.hasVendorXCVsimd()) &&
+      !Subtarget.is64Bit())
+    setTargetDAGCombine(ISD::VECREDUCE_ADD);
 
   if (Subtarget.hasStdExtFOrZfinx())
     setTargetDAGCombine({ISD::FADD, ISD::FMAXNUM, ISD::FMINNUM, ISD::FMUL});
@@ -2833,6 +2897,11 @@ bool RISCVTargetLowering::isLegalAddressingMode(const DataLayout &DL,
   }
 
   return true;
+}
+
+bool RISCVTargetLowering::isFAbsFree(EVT VT) const {
+  return (VT == MVT::v2f16 && Subtarget.hasPULPV2F16()) ||
+         (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16());
 }
 
 bool RISCVTargetLowering::isLegalICmpImmediate(int64_t Imm) const {
@@ -8384,6 +8453,27 @@ static SDValue lowerXCVsimdVectorOp(SDValue Op, SelectionDAG &DAG,
                                      Intrinsic::riscv_cv_simd_shuffle_sci_h,
                                      {Word(UsesV2 ? V2 : V1), Imm(Sel)}));
     }
+    // Two halfword sources, the same half of each: cv.pack (low halves) or
+    // cv.pack.h (high halves), one non-destructive instruction where
+    // cv.shuffle2.h needs the selector in a register and ties rD (a copy
+    // when V1 stays live, as in complex multiplies). cv.pack{.h} rd, rs1,
+    // rs2 puts rs1's half in lane 1 and rs2's in lane 0. An undef lane
+    // takes the parity of the other one.
+    if (!IsB) {
+      int M0 = Mask[0], M1 = Mask[1];
+      if (M0 < 0)
+        M0 = M1 & 1;
+      if (M1 < 0)
+        M1 = 2 | (M0 & 1);
+      if ((M0 & 1) == (M1 & 1)) {
+        SDValue Lane0 = Word(M0 < 2 ? V1 : V2), Lane1 = Word(M1 < 2 ? V1 : V2);
+        return DAG.getBitcast(
+            VT, Intr(Intrinsic::riscv_cv_simd_packhi_h,
+                     (M0 & 1) ? Intrinsic::riscv_cv_simd_packhi_h
+                              : Intrinsic::riscv_cv_simd_packlo_h,
+                     {Lane1, Lane0}));
+      }
+    }
     // Two sources: cv.shuffle2, the selector lane I is the index in V1:V2
     // (the upper bit selects rs1 = V2, else rd = V1)
     uint32_t Sel = 0;
@@ -8397,6 +8487,94 @@ static SDValue lowerXCVsimdVectorOp(SDValue Op, SelectionDAG &DAG,
   }
   }
   llvm_unreachable("Unexpected XCVsimd vector operation");
+}
+
+// GAP9 Xpulpfvec v2f16 / v2bf16 lane operations, done on the v2i16 in the
+// same GPR so that they select the PULP pv.pack.h / pv.extract.h /
+// pv.insert.h / pv.shuffle* instructions. An f16 / bf16 lane moves to and
+// from the low 16 bits of an XLen GPR with FMV_X_ANYEXTH / FMV_H_X, which
+// with Zhinx / Xpulpf16alt are only sub-register copies. A splat is a
+// SPLAT_VECTOR (Legal): the scalar operand of the .r instructions, or a
+// pv.pack.h of the scalar with itself.
+static SDValue lowerPULPV2F16LaneOp(SDValue Op, SelectionDAG &DAG,
+                                    const RISCVSubtarget &Subtarget) {
+  SDLoc DL(Op);
+  const MVT XLenVT = Subtarget.getXLenVT();
+  // The packed type (v2f16 or v2bf16) and its lane type (f16 or bf16).
+  const MVT VecVT = Op.getOpcode() == ISD::EXTRACT_VECTOR_ELT
+                        ? Op.getOperand(0).getSimpleValueType()
+                        : Op.getSimpleValueType();
+  const MVT EltVT = VecVT.getVectorElementType();
+  auto toV2I16 = [&](SDValue V) { return DAG.getBitcast(MVT::v2i16, V); };
+  auto toV2F16 = [&](SDValue V) { return DAG.getBitcast(VecVT, V); };
+  auto laneToGPR = [&](SDValue H) {
+    if (H.isUndef())
+      return DAG.getUNDEF(XLenVT);
+    return DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, XLenVT, H);
+  };
+
+  switch (Op.getOpcode()) {
+  default:
+    llvm_unreachable("unexpected v2f16 / v2bf16 operation");
+  case ISD::BUILD_VECTOR: {
+    SDValue Lo = Op.getOperand(0), Hi = Op.getOperand(1);
+    // Constant (or undef) lanes: the 32-bit immediate, e.g. 0 for {0, 0}.
+    auto constBits = [](SDValue H, uint32_t &Bits) {
+      if (H.isUndef()) {
+        Bits = 0;
+        return true;
+      }
+      auto *C = dyn_cast<ConstantFPSDNode>(H);
+      if (!C)
+        return false;
+      Bits = C->getValueAPF().bitcastToAPInt().getZExtValue();
+      return true;
+    };
+    uint32_t LoBits, HiBits;
+    if (constBits(Lo, LoBits) && constBits(Hi, HiBits))
+      return toV2F16(
+          DAG.getConstant(LoBits | (HiBits << 16), DL, XLenVT));
+    if (Lo == Hi)
+      return DAG.getNode(ISD::SPLAT_VECTOR, DL, VecVT, Lo);
+    return toV2F16(DAG.getNode(ISD::BUILD_VECTOR, DL, MVT::v2i16,
+                               laneToGPR(Lo), laneToGPR(Hi)));
+  }
+  case ISD::SCALAR_TO_VECTOR:
+    return toV2F16(laneToGPR(Op.getOperand(0)));
+  case ISD::EXTRACT_VECTOR_ELT: {
+    SDValue Vec = Op.getOperand(0), Idx = Op.getOperand(1);
+    SDValue Lane;
+    // Lane 0 is already the low half of the GPR.
+    if (isNullConstant(Idx))
+      Lane = DAG.getBitcast(XLenVT, Vec);
+    else
+      Lane = DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, XLenVT, toV2I16(Vec),
+                         Idx);
+    return DAG.getNode(RISCVISD::FMV_H_X, DL, EltVT, Lane);
+  }
+  case ISD::INSERT_VECTOR_ELT:
+    return toV2F16(DAG.getNode(ISD::INSERT_VECTOR_ELT, DL, MVT::v2i16,
+                               toV2I16(Op.getOperand(0)),
+                               laneToGPR(Op.getOperand(1)),
+                               Op.getOperand(2)));
+  case ISD::VECTOR_SHUFFLE: {
+    auto *SVN = cast<ShuffleVectorSDNode>(Op.getNode());
+    // A splat is the SPLAT_VECTOR of the lane. Not a v2i16 splat shuffle:
+    // the DAG combiner folds bitcast(shuffle(bitcast)) back into a v2f16
+    // (v2bf16) shuffle, which would be lowered again, forever.
+    if (SVN->isSplat()) {
+      int Idx = SVN->getSplatIndex();
+      SDValue Src = Op.getOperand(Idx / 2);
+      SDValue Lane = DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, EltVT, Src,
+                                 DAG.getVectorIdxConstant(Idx % 2, DL));
+      return DAG.getNode(ISD::SPLAT_VECTOR, DL, VecVT, Lane);
+    }
+    return toV2F16(DAG.getVectorShuffle(MVT::v2i16, DL,
+                                        toV2I16(Op.getOperand(0)),
+                                        toV2I16(Op.getOperand(1)),
+                                        SVN->getMask()));
+  }
+  }
 }
 
 SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
@@ -8425,6 +8603,28 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
       VT = Op.getOperand(0).getSimpleValueType();
     if (Subtarget.isXCVPackedFPType(VT))
       return lowerXCVPackedFPOp(Op, DAG);
+  }
+
+  if (Subtarget.hasPULPV2F16() || Subtarget.hasPULPV2BF16()) {
+    auto isPacked = [&](EVT VT) {
+      return (VT == MVT::v2f16 && Subtarget.hasPULPV2F16()) ||
+             (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16());
+    };
+    switch (Op.getOpcode()) {
+    case ISD::EXTRACT_VECTOR_ELT:
+      if (isPacked(Op.getOperand(0).getValueType()))
+        return lowerPULPV2F16LaneOp(Op, DAG, Subtarget);
+      break;
+    case ISD::BUILD_VECTOR:
+    case ISD::SCALAR_TO_VECTOR:
+    case ISD::INSERT_VECTOR_ELT:
+    case ISD::VECTOR_SHUFFLE:
+      if (isPacked(Op.getValueType()))
+        return lowerPULPV2F16LaneOp(Op, DAG, Subtarget);
+      break;
+    default:
+      break;
+    }
   }
 
   switch (Op.getOpcode()) {
@@ -12334,17 +12534,19 @@ static inline bool isValidEGW(int EGS, EVT VT,
 }
 
 // PULP (20/F043): llvm.riscv.pulp.<op>.deferred is emitted by clang for a
-// mul/mac N/RN or clip/clipu builtin whose immediate arguments are not integer
-// constant expressions. GAP9 GCC checks those arguments after optimisation,
-// with these rules: normalisation N <= 31; for the RN forms 1 <= N <= 31 and
-// rounding == 2^(N-1); clip bounds -2^(N-1) and 2^(N-1)-1 (clipu: 0 and
-// 2^(N-1)-1) with 1 <= N <= 30 (the same rules clang/lib/Sema/SemaRISCV.cpp
-// applies to constant expressions). If the operands are now constants that
-// pass, this becomes the ImmArg intrinsic llvm.riscv.pulp.<op>, selected by
-// the existing patterns; otherwise it reports an error, like GCC.
+// mul/mac N/RN, clip/clipu or bextract/bextractu builtin whose immediate
+// arguments are not integer constant expressions. GAP9 GCC checks those
+// arguments after optimisation, with these rules: normalisation N <= 31; for
+// the RN forms 1 <= N <= 31 and rounding == 2^(N-1); clip bounds -2^(N-1) and
+// 2^(N-1)-1 (clipu: 0 and 2^(N-1)-1) with 1 <= N <= 30; bit-field size
+// 1 <= S <= 32 and offset O with S + O <= 32 (the same rules
+// clang/lib/Sema/SemaRISCV.cpp applies to constant expressions). If the
+// operands are now constants that pass, this becomes the ImmArg intrinsic
+// llvm.riscv.pulp.<op>, selected by the existing patterns; otherwise it
+// reports an error, like GCC.
 static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
                                              unsigned IntNo, MVT XLenVT) {
-  enum { Norm, NormRound, Clip, ClipU } Kind;
+  enum { Norm, NormRound, Clip, ClipU, BitField } Kind;
   unsigned ImmID;
   switch (IntNo) {
   default:
@@ -12356,6 +12558,8 @@ static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
     break;
     PULP_DEFERRED(clip, Clip)
     PULP_DEFERRED(clipu, ClipU)
+    PULP_DEFERRED(bextract, BitField)
+    PULP_DEFERRED(bextractu, BitField)
     PULP_DEFERRED(mulsN, Norm)
     PULP_DEFERRED(muluN, Norm)
     PULP_DEFERRED(mulhhsN, Norm)
@@ -12378,7 +12582,7 @@ static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
   EVT VT = Op.getValueType();
   // Operand 0 is the intrinsic ID; the immediates are the trailing operands.
   unsigned NumOps = Op.getNumOperands();
-  unsigned FirstImm = (Kind == Clip || Kind == ClipU) ? 2
+  unsigned FirstImm = (Kind == Clip || Kind == ClipU || Kind == BitField) ? 2
                       : Kind == NormRound             ? NumOps - 2
                                                       : NumOps - 1;
   std::string Builtin =
@@ -12397,7 +12601,15 @@ static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
                   "' must be a constant integer (it is not constant after "
                   "optimization)");
   auto Imm = [&](unsigned I) { return Op.getConstantOperandAPInt(I); };
-  if (Kind == Norm || Kind == NormRound) {
+  if (Kind == BitField) {
+    uint64_t S = Imm(FirstImm).getZExtValue();
+    uint64_t O = Imm(FirstImm + 1).getZExtValue();
+    if (S < 1 || S > 32 || O > 32 || S + O > 32)
+      return Fail("arguments to '" + Builtin +
+                  "' must be a size S in range [1, 32] and an offset O with "
+                  "S + O <= 32 (got " +
+                  Twine(S) + " and " + Twine(O) + ")");
+  } else if (Kind == Norm || Kind == NormRound) {
     uint64_t N = Imm(FirstImm).getZExtValue();
     if (Kind == Norm && N > 31)
       return Fail("normalization argument to '" + Builtin +
@@ -12438,10 +12650,14 @@ static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
 // fmax/fmin instruction), not the generic fmaximumnum/fminimumnum: the DAG
 // combiner folds fmaximumnum(X, NaN constant) to X, which returns a NaN X
 // unchanged where the instruction returns the canonical NaN. The backend has
-// no bfloat16 or packed half-precision instructions yet, so:
+// bfloat16 or packed half-precision instructions only with Xpulpf16alt and
+// Xpulpfvec, so:
 //  - float16 scalars (f16): fmax.h/fmin.h/fsqrt.h.
-//  - packed pairs (i32, lane 0 in bits 15:0): one scalar operation per lane.
-//  - bfloat16 (i16 bits): the operation on f32, with integer operations and
+//  - max/min of bfloat16 with Xpulpf16alt: fmax.ah/fmin.ah, and of packed
+//    pairs with Xpulpfvec: vfmax/vfmin (.h, .ah).
+//  - other packed pairs (i32, lane 0 in bits 15:0): one scalar operation per
+//    lane.
+//  - other bfloat16 (i16 bits): the operation on f32, with integer operations and
 //    no bf16 node, because a bf16 node is rounded back from f32 through the
 //    libcall __truncsfbf2, which GAP9's libgcc does not have. A bfloat16 in
 //    the high half of an f32 is that value as an f32 (exact). fmax.s/fmin.s
@@ -12452,6 +12668,7 @@ static SDValue lowerPulpDeferredImmIntrinsic(SDValue Op, SelectionDAG &DAG,
 //    which that rounding keeps.
 static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
   SDLoc DL(N);
+  const auto &Subtarget = DAG.getSubtarget<RISCVSubtarget>();
   EVT VT = N->getValueType(0);
   unsigned IntNo = N->getConstantOperandVal(0);
   auto C = [&](uint32_t V) { return DAG.getConstant(V, DL, MVT::i32); };
@@ -12486,6 +12703,12 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
                        DAG.getNode(ISD::AND, DL, MVT::i32, L, C(0xffff)),
                        DAG.getNode(ISD::SHL, DL, MVT::i32, H, C(16)));
   };
+  // Opc on the two lanes of the i32 X and Y at once, as the packed VecVT.
+  auto PackedOp = [&](unsigned Opc, MVT VecVT, SDValue X, SDValue Y) {
+    return DAG.getBitcast(MVT::i32,
+                          DAG.getNode(Opc, DL, VecVT, DAG.getBitcast(VecVT, X),
+                                      DAG.getBitcast(VecVT, Y)));
+  };
   // f32 -> bfloat16 bits (bits 15:0, upper bits zero), round to nearest,
   // ties to even.
   auto RoundToBf16 = [&](SDValue F) {
@@ -12514,6 +12737,9 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
     unsigned Opc = IntNo == Intrinsic::riscv_pulp_f16max2 ? RISCVISD::FMAX
                                                           : RISCVISD::FMIN;
     SDValue X = Arg(1), Y = Arg(2);
+    // Xpulpfvec: vfmax.h/vfmin.h, both lanes in one instruction.
+    if (Subtarget.hasPULPV2F16())
+      return Ret(PackedOp(Opc, MVT::v2f16, X, Y));
     return Ret(PackHalves(
         DAG.getNode(Opc, DL, MVT::f16, HalfLane(X, 0), HalfLane(Y, 0)),
         DAG.getNode(Opc, DL, MVT::f16, HalfLane(X, 1), HalfLane(Y, 1))));
@@ -12527,6 +12753,19 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
                        ? RISCVISD::FMAX
                        : RISCVISD::FMIN;
     SDValue X = Arg(1), Y = Arg(2);
+    // Xpulpf16alt: fmax.ah/fmin.ah on the bfloat16 itself, and with Xpulpfvec
+    // vfmax.ah/vfmin.ah for the pairs, as GAP9 GCC. Same results as the f32
+    // form below (one of the inputs, or the canonical NaN 0x7fc0).
+    if (IntNo == Intrinsic::riscv_pulp_f16altmax2 ||
+        IntNo == Intrinsic::riscv_pulp_f16altmin2) {
+      if (Subtarget.hasPULPV2BF16())
+        return Ret(PackedOp(Opc, MVT::v2bf16, X, Y));
+    } else if (Subtarget.hasVendorXpulpf16alt()) {
+      SDValue R = DAG.getNode(Opc, DL, MVT::bf16,
+                              DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::bf16, X),
+                              DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::bf16, Y));
+      return Ret(DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, MVT::i32, R));
+    }
     SDValue R0 = DAG.getBitcast(
         MVT::i32,
         DAG.getNode(Opc, DL, MVT::f32, Bf16Lane(X, 0), Bf16Lane(Y, 0)));
@@ -12542,6 +12781,13 @@ static SDValue lowerPULPFP16Intrinsic(SDNode *N, SelectionDAG &DAG) {
         DAG.getNode(ISD::AND, DL, MVT::i32, R1, C(0xffff0000))));
   }
   case Intrinsic::riscv_pulp_f16altsqrt:
+    // Xpulpf16alt: fsqrt.ah on the bfloat16 itself, as GAP9 GCC. It rounds
+    // once to nearest-even, as the f32 form below.
+    if (Subtarget.hasVendorXpulpf16alt())
+      return Ret(DAG.getNode(
+          RISCVISD::FMV_X_ANYEXTH, DL, MVT::i32,
+          DAG.getNode(ISD::FSQRT, DL, MVT::bf16,
+                      DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::bf16, Arg(1)))));
     return Ret(RoundToBf16(
         DAG.getNode(ISD::FSQRT, DL, MVT::f32, Bf16Lane(Arg(1), 0))));
   case Intrinsic::riscv_pulp_v2hftov2ohf: {
@@ -12605,6 +12851,12 @@ SDValue RISCVTargetLowering::LowerINTRINSIC_WO_CHAIN(SDValue Op,
   case Intrinsic::riscv_pulp_f16altmin2:
   case Intrinsic::riscv_pulp_v2hftov2ohf:
   case Intrinsic::riscv_pulp_v2ohftov2hf:
+    // Xpulpfvec with both formats: vfcvt.ah.h / vfcvt.h.ah, selected in
+    // RISCVInstrInfoXpulpfloat.td.
+    if ((IntNo == Intrinsic::riscv_pulp_v2hftov2ohf ||
+         IntNo == Intrinsic::riscv_pulp_v2ohftov2hf) &&
+        Subtarget.hasPULPV2F16() && Subtarget.hasPULPV2BF16())
+      return Op;
     return lowerPULPFP16Intrinsic(Op.getNode(), DAG);
   case Intrinsic::riscv_tuple_insert: {
     SDValue Vec = Op.getOperand(1);
@@ -12689,13 +12941,21 @@ SDValue RISCVTargetLowering::LowerINTRINSIC_WO_CHAIN(SDValue Op,
     return DAG.getNode(ISD::FSQRT, DL, Op.getValueType(), Op.getOperand(1));
   // fcvt.w.s with a fixed rounding mode; saturates like the instruction
   // (NaN gives INT_MAX), which fp_to_sint of round/floor/ceil does not.
+  // rinthf2/rdownhf2/ruphf2: the same with fcvt.w.h (Zhinx), as GAP9 GCC.
   case Intrinsic::riscv_pulp_rintsf2:
   case Intrinsic::riscv_pulp_rdownsf2:
-  case Intrinsic::riscv_pulp_rupsf2: {
+  case Intrinsic::riscv_pulp_rupsf2:
+  case Intrinsic::riscv_pulp_rinthf2:
+  case Intrinsic::riscv_pulp_rdownhf2:
+  case Intrinsic::riscv_pulp_ruphf2: {
     RISCVFPRndMode::RoundingMode RM =
-        IntNo == Intrinsic::riscv_pulp_rintsf2    ? RISCVFPRndMode::RMM
-        : IntNo == Intrinsic::riscv_pulp_rdownsf2 ? RISCVFPRndMode::RDN
-                                                  : RISCVFPRndMode::RUP;
+        (IntNo == Intrinsic::riscv_pulp_rintsf2 ||
+         IntNo == Intrinsic::riscv_pulp_rinthf2)
+            ? RISCVFPRndMode::RMM
+        : (IntNo == Intrinsic::riscv_pulp_rdownsf2 ||
+           IntNo == Intrinsic::riscv_pulp_rdownhf2)
+            ? RISCVFPRndMode::RDN
+            : RISCVFPRndMode::RUP;
     return DAG.getNode(RISCVISD::FCVT_X, DL, XLenVT, Op.getOperand(1),
                        DAG.getTargetConstant(RM, DL, XLenVT));
   }
@@ -21802,6 +22062,332 @@ static SDValue foldReduceOperandViaVDOT4A(SDValue InVec, const SDLoc &DL,
       {DAG.getConstant(0, DL, ResVT), A.getOperand(0), B.getOperand(0)});
 }
 
+// PULP (pv.dotsp, pv.sdotsp...) and CORE-V XCVsimd (cv.dotsp, cv.sdotsp...):
+// an i32 add reduction of the products of extended i16 (i8) lanes, as the
+// loop and SLP vectorizers form for a dot product written in C
+//   (vecreduce_add (mul (sext X), (sext Y)))
+// is one dot product per GPR of X and Y lanes (v2i16, v4i8), and the sum of
+// extended lanes (vecreduce_add (ext X)) the dot product with 1s. Mixed
+// signedness is DOTUSP, unsigned operand first. The isel patterns
+// accumulate a dot product added to an i32 (pv.sdotsp / cv.sdotsp).
+static SDValue combineGPRSIMDDotp(SDNode *N, SelectionDAG &DAG,
+                                  const RISCVSubtarget &Subtarget) {
+  if (!(Subtarget.hasPULPExtV2() || Subtarget.hasVendorXCVsimd()) ||
+      Subtarget.is64Bit() || Subtarget.hasStdExtP() ||
+      Subtarget.hasVInstructions() || N->getValueType(0) != MVT::i32)
+    return SDValue();
+  SDValue Op = N->getOperand(0);
+  EVT OpVT = Op.getValueType();
+  if (!OpVT.isFixedLengthVector() || OpVT.getVectorElementType() != MVT::i32)
+    return SDValue();
+
+  auto isExt = [](SDValue V) {
+    return V.getOpcode() == ISD::SIGN_EXTEND ||
+           V.getOpcode() == ISD::ZERO_EXTEND;
+  };
+  SDValue A, B;
+  if (Op.getOpcode() == ISD::MUL && isExt(Op.getOperand(0)) &&
+      isExt(Op.getOperand(1))) {
+    A = Op.getOperand(0);
+    B = Op.getOperand(1);
+  } else if (isExt(Op)) {
+    A = Op;
+  } else {
+    return SDValue();
+  }
+  SDValue X = A.getOperand(0);
+  EVT XVT = X.getValueType();
+  EVT EltVT = XVT.getVectorElementType();
+  if (EltVT != MVT::i16 && EltVT != MVT::i8)
+    return SDValue();
+  unsigned Lanes = 32 / EltVT.getSizeInBits();
+  unsigned NumElts = XVT.getVectorNumElements();
+  if (NumElts % Lanes)
+    return SDValue();
+  bool USA = A.getOpcode() == ISD::ZERO_EXTEND;
+  SDLoc DL(N);
+  SDValue Y;
+  bool USB = USA;
+  if (B) {
+    Y = B.getOperand(0);
+    USB = B.getOpcode() == ISD::ZERO_EXTEND;
+    if (Y.getValueType() != XVT)
+      return SDValue();
+    // DOTUSP: the unsigned operand first
+    if (!USA && USB) {
+      std::swap(X, Y);
+      std::swap(USA, USB);
+    }
+  } else {
+    Y = DAG.getConstant(1, DL, XVT);
+  }
+  unsigned Opc = USA ? (USB ? RISCVISD::DOTUP : RISCVISD::DOTUSP)
+                     : RISCVISD::DOTSP;
+  MVT PartVT = MVT::getVectorVT(EltVT.getSimpleVT(), Lanes);
+  SDValue Res;
+  for (unsigned I = 0; I < NumElts; I += Lanes) {
+    auto Part = [&](SDValue V) {
+      if (NumElts == Lanes)
+        return V;
+      return DAG.getNode(ISD::EXTRACT_SUBVECTOR, DL, PartVT, V,
+                         DAG.getVectorIdxConstant(I, DL));
+    };
+    SDValue Dot = DAG.getNode(Opc, DL, MVT::i32, Part(X), Part(Y));
+    Res = Res ? DAG.getNode(ISD::ADD, DL, MVT::i32, Res, Dot) : Dot;
+  }
+  return Res;
+}
+
+// The lanes of \p V as lanes of a source vector: an extract_subvector of a
+// shuffle of one vector, a build_vector of its constant-index lanes, an
+// extract_subvector or a shuffle of it, or V itself.
+static std::pair<SDValue, SmallVector<int, 4>> getGPRSIMDDotpLanes(SDValue V) {
+  unsigned N = V.getValueType().getVectorNumElements();
+  SmallVector<int, 4> Lanes;
+  auto fromShuffle = [&](SDValue S, unsigned Idx) -> SDValue {
+    auto *SVN = cast<ShuffleVectorSDNode>(S);
+    unsigned SrcN = S.getValueType().getVectorNumElements();
+    for (unsigned I = 0; I < N; ++I) {
+      int M = SVN->getMaskElt(Idx + I);
+      if (M < 0 || (unsigned)M >= SrcN)
+        return SDValue();
+      Lanes.push_back(M);
+    }
+    return S.getOperand(0);
+  };
+  if (V.getOpcode() == ISD::EXTRACT_SUBVECTOR &&
+      isa<ConstantSDNode>(V.getOperand(1))) {
+    SDValue Src = V.getOperand(0);
+    unsigned Idx = V.getConstantOperandVal(1);
+    if (Src.getOpcode() == ISD::VECTOR_SHUFFLE)
+      if (SDValue W = fromShuffle(Src, Idx))
+        return {W, Lanes};
+    Lanes.clear();
+    for (unsigned I = 0; I < N; ++I)
+      Lanes.push_back(Idx + I);
+    return {Src, Lanes};
+  }
+  if (V.getOpcode() == ISD::VECTOR_SHUFFLE)
+    if (SDValue W = fromShuffle(V, 0))
+      return {W, Lanes};
+  Lanes.clear();
+  if (V.getOpcode() == ISD::BUILD_VECTOR) {
+    SDValue W;
+    for (SDValue E : V->op_values()) {
+      if (E.getOpcode() != ISD::EXTRACT_VECTOR_ELT ||
+          !isa<ConstantSDNode>(E.getOperand(1)) ||
+          (W && E.getOperand(0) != W) ||
+          E.getOperand(0).getValueType().getVectorElementType() !=
+              V.getValueType().getVectorElementType())
+        break;
+      W = E.getOperand(0);
+      Lanes.push_back(E.getConstantOperandVal(1));
+    }
+    if (Lanes.size() == N)
+      return {W, Lanes};
+    Lanes.clear();
+  }
+  for (unsigned I = 0; I < N; ++I)
+    Lanes.push_back(I);
+  return {V, Lanes};
+}
+
+// A sum of GPR dot products (combineGPRSIMDDotp) of lanes picked from two
+// wider vectors, as the loop vectorizer forms for a loop over interleaved
+// lanes (e.g. a[k] * b[k] + a[k+1] * b[k+1]: the even and the odd lanes):
+// when the dot products of a group take the same lanes of X and of Y, and
+// together each lane of X once, their sum is the sum of the dot products of
+// the GPRs of X and Y, without the shuffles. Replaced in the sum (an ADD
+// tree of single-use nodes), each dot product of the group becomes the dot
+// product of one GPR of X and Y.
+static SDValue combineGPRSIMDDotpSum(SDNode *N, SelectionDAG &DAG,
+                                     const RISCVSubtarget &Subtarget) {
+  if (!(Subtarget.hasPULPExtV2() || Subtarget.hasVendorXCVsimd()) ||
+      Subtarget.is64Bit() || N->getValueType(0) != MVT::i32)
+    return SDValue();
+  auto isDot = [](SDValue V) {
+    return V.getOpcode() == RISCVISD::DOTSP ||
+           V.getOpcode() == RISCVISD::DOTUP ||
+           V.getOpcode() == RISCVISD::DOTUSP;
+  };
+  // The dot products in the sum, through single-use ADDs, from its root:
+  // the ADD of N visited first may not have all of them yet.
+  SDNode *Root = N;
+  while (Root->hasOneUse() && Root->user_begin()->getOpcode() == ISD::ADD &&
+         Root->user_begin()->getValueType(0) == MVT::i32)
+    Root = *Root->user_begin();
+  // The leaves: the dot products, and the products of a lane of the same
+  // index of two vectors, extended (a one-lane dot product).
+  struct Leaf {
+    SDValue V;
+    unsigned Opc;
+    SDValue X, Y;            // the lanes of X and Y, or no group
+    SmallVector<int, 4> L;
+  };
+  // (mul (ext (extract X, I)), (ext (extract Y, I))), or
+  // (extract (mul (ext X), (ext Y)), I)
+  auto getLaneProduct = [](SDValue V, Leaf &LF) {
+    int Lane = -1;
+    bool VecMul = false;
+    if (V.getOpcode() == ISD::EXTRACT_VECTOR_ELT &&
+        isa<ConstantSDNode>(V.getOperand(1)) &&
+        V.getOperand(0).getOpcode() == ISD::MUL) {
+      Lane = V.getConstantOperandVal(1);
+      V = V.getOperand(0);
+      VecMul = true;
+    } else if (V.getOpcode() != ISD::MUL) {
+      return false;
+    }
+    SDValue Ext[2], Src[2];
+    for (unsigned K = 0; K < 2; ++K) {
+      Ext[K] = V.getOperand(K);
+      if (Ext[K].getOpcode() != ISD::SIGN_EXTEND &&
+          Ext[K].getOpcode() != ISD::ZERO_EXTEND)
+        return false;
+      SDValue E = Ext[K].getOperand(0);
+      if (VecMul) {
+        Src[K] = E;
+      } else {
+        if (E.getOpcode() != ISD::EXTRACT_VECTOR_ELT ||
+            !isa<ConstantSDNode>(E.getOperand(1)) ||
+            (Lane >= 0 && Lane != (int)E.getConstantOperandVal(1)))
+          return false;
+        Src[K] = E.getOperand(0);
+        Lane = E.getConstantOperandVal(1);
+        if (E.getValueType() != Src[K].getValueType().getScalarType())
+          return false;
+      }
+      EVT VT = Src[K].getValueType();
+      if (!VT.isFixedLengthVector())
+        return false;
+      EVT EltVT = VT.getVectorElementType();
+      if ((EltVT != MVT::i16 && EltVT != MVT::i8) || (VT.getSizeInBits() % 32))
+        return false;
+    }
+    if (Src[0].getValueType() != Src[1].getValueType())
+      return false;
+    bool U0 = Ext[0].getOpcode() == ISD::ZERO_EXTEND;
+    bool U1 = Ext[1].getOpcode() == ISD::ZERO_EXTEND;
+    if (!U0 && U1) { // DOTUSP: the unsigned operand first
+      std::swap(Src[0], Src[1]);
+      std::swap(U0, U1);
+    }
+    LF.Opc = U0 ? (U1 ? RISCVISD::DOTUP : RISCVISD::DOTUSP) : RISCVISD::DOTSP;
+    LF.X = Src[0];
+    LF.Y = Src[1];
+    LF.L = {Lane};
+    return true;
+  };
+  SmallVector<Leaf, 8> Leaves;
+  SmallVector<SDValue, 8> Work = {Root->getOperand(0), Root->getOperand(1)};
+  bool HasDot = false;
+  while (!Work.empty() && Leaves.size() < 16) {
+    SDValue V = Work.pop_back_val();
+    if (!V.hasOneUse())
+      continue;
+    Leaf LF;
+    LF.V = V;
+    if (isDot(V)) {
+      HasDot = true;
+      LF.Opc = V.getOpcode();
+      auto [X, LX] = getGPRSIMDDotpLanes(V.getOperand(0));
+      auto [Y, LY] = getGPRSIMDDotpLanes(V.getOperand(1));
+      if (LX == LY && X.getValueType() == Y.getValueType()) {
+        LF.X = X;
+        LF.Y = Y;
+        LF.L = LX;
+      }
+      Leaves.push_back(LF);
+    } else if (getLaneProduct(V, LF)) {
+      Leaves.push_back(LF);
+    } else if (V.getOpcode() == ISD::ADD && V.getValueType() == MVT::i32) {
+      Work.push_back(V.getOperand(0));
+      Work.push_back(V.getOperand(1));
+    }
+  }
+  if (Leaves.empty())
+    return SDValue();
+
+  SDLoc DL(N);
+  // The group of leaf I: the leaves of the same operation of lanes of X and
+  // Y. When it takes each lane of X once, it is the sum of the dot products
+  // of the GPRs of X and Y: the first leaves become them, the others 0.
+  // Done when each leaf is the dot product of a GPR of X and Y already.
+  auto regroup = [&](unsigned I) {
+    SDValue X = Leaves[I].X, Y = Leaves[I].Y;
+    EVT VT = X.getValueType();
+    unsigned NumElts = VT.getVectorNumElements();
+    unsigned Lanes = 32 / VT.getScalarSizeInBits();
+    MVT PartVT = MVT::getVectorVT(VT.getVectorElementType().getSimpleVT(),
+                                  Lanes);
+    if (NumElts % Lanes)
+      return false;
+    SmallVector<unsigned, 4> Group;
+    SmallVector<bool, 16> Seen(NumElts, false);
+    bool InPlace = true;
+    for (unsigned J = I; J < Leaves.size(); ++J) {
+      if (Leaves[J].X != X || Leaves[J].Y != Y ||
+          Leaves[J].Opc != Leaves[I].Opc)
+        continue;
+      ArrayRef<int> L = Leaves[J].L;
+      for (unsigned K = 0; K < L.size(); ++K) {
+        if (Seen[L[K]])
+          return false;
+        Seen[L[K]] = true;
+        InPlace &= L[K] == int(L[0] + K) && L[0] % Lanes == 0;
+      }
+      InPlace &= isDot(Leaves[J].V);
+      Group.push_back(J);
+    }
+    if (InPlace || !all_of(Seen, [](bool B) { return B; }))
+      return false;
+    unsigned NumDots = NumElts / Lanes;
+    for (unsigned K = 0; K < Group.size(); ++K) {
+      SDValue New;
+      if (K < NumDots) {
+        auto Part = [&](SDValue V) {
+          if (NumElts == Lanes)
+            return V;
+          return DAG.getNode(ISD::EXTRACT_SUBVECTOR, DL, PartVT, V,
+                             DAG.getVectorIdxConstant(K * Lanes, DL));
+        };
+        New = DAG.getNode(Leaves[I].Opc, DL, MVT::i32, Part(X), Part(Y));
+      } else {
+        New = DAG.getConstant(0, DL, MVT::i32);
+      }
+      DAG.ReplaceAllUsesOfValueWith(Leaves[Group[K]].V, New);
+    }
+    for (unsigned J : Group)
+      Leaves[J].X = SDValue();
+    return true;
+  };
+  bool Changed = false;
+  for (unsigned I = 0; I < Leaves.size(); ++I)
+    if (Leaves[I].X)
+      Changed |= regroup(I);
+  if (Changed)
+    return SDValue(N, 0);
+  if (!HasDot)
+    return SDValue();
+
+  // (add X, (add D, Z)), D a dot product, X not: (add (add X, Z), D), a
+  // chain of accumulated dot products (pv.sdotsp / cv.sdotsp) instead of a
+  // dot product, an accumulated one and an add.
+  for (unsigned I = 0; I < 2; ++I) {
+    SDValue X = N->getOperand(I), Y = N->getOperand(1 - I);
+    if (isDot(X) || Y.getOpcode() != ISD::ADD || !Y.hasOneUse())
+      continue;
+    for (unsigned J = 0; J < 2; ++J) {
+      SDValue D = Y.getOperand(J), Z = Y.getOperand(1 - J);
+      if (!isDot(D))
+        continue;
+      return DAG.getNode(ISD::ADD, DL, MVT::i32,
+                         DAG.getNode(ISD::ADD, DL, MVT::i32, X, Z), D);
+    }
+  }
+  return SDValue();
+}
+
 static SDValue performVECREDUCECombine(SDNode *N, SelectionDAG &DAG,
                                        const RISCVSubtarget &Subtarget,
                                        const RISCVTargetLowering &TLI) {
@@ -23083,6 +23669,8 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
       return V;
     if (SDValue V = combineVdot4aAccum(N, DAG, Subtarget))
       return V;
+    if (SDValue V = combineGPRSIMDDotpSum(N, DAG, Subtarget))
+      return V;
     return performADDCombine(N, DCI, Subtarget);
   }
   case ISD::SUB: {
@@ -24051,6 +24639,8 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
     return SDValue();
   }
   case ISD::VECREDUCE_ADD:
+    if (SDValue V = combineGPRSIMDDotp(N, DAG, Subtarget))
+      return V;
     if (SDValue V = performVECREDUCECombine(N, DAG, Subtarget, *this))
       return V;
     [[fallthrough]];
@@ -27121,6 +27711,11 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
           return std::make_pair(0U, VT == MVT::v2f16
                                         ? &RISCV::GPRV2F16RegClass
                                         : &RISCV::GPRV2BF16RegClass);
+        // GAP9 Xpulpfvec: legal v2f16 (Zhinx) / v2bf16 (Xpulpf16alt).
+        if (VT == MVT::v2f16 && Subtarget.hasPULPV2F16())
+          return std::make_pair(0U, &RISCV::GPRAV2F16RegClass);
+        if (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16())
+          return std::make_pair(0U, &RISCV::GPRAV2BF16RegClass);
         return std::make_pair(0U, &RISCV::GPRNoX0RegClass);
       }
       // TODO: Support fixed vectors up to XLen for P extension?
@@ -27967,14 +28562,19 @@ bool RISCVTargetLowering::isFMAFasterThanFMulAndFAdd(const MachineFunction &MF,
 
   switch (SVT.getSimpleVT().SimpleTy) {
   case MVT::bf16:
-    // CORE-V XCVbf / XCVbfv: cv.fmadd.bf16, cv.vfmac.bf16.
+    // CORE-V XCVbf / XCVbfv: cv.fmadd.bf16, cv.vfmac.bf16. GAP9 Xpulpfvec:
+    // vfmac.ah.
     if (VT.isVector())
-      return VT == MVT::v2bf16 && Subtarget.hasXCVbfvPackedType();
+      return VT == MVT::v2bf16 &&
+             (Subtarget.hasXCVbfvPackedType() || Subtarget.hasPULPV2BF16());
     return Subtarget.hasVendorXCVbf() || Subtarget.hasVendorXpulpf16alt();
   case MVT::f16:
     // CORE-V Xcvhv: cv.vfmac.h.
     if (VT.isVector() && Subtarget.hasXCVhvPackedType())
       return VT == MVT::v2f16;
+    // GAP9 Xpulpfvec: vfmac.h is a fused multiply-add of the two lanes.
+    if (VT == MVT::v2f16 && Subtarget.hasPULPV2F16())
+      return true;
     return VT.isVector() ? Subtarget.hasVInstructionsF16()
                          : Subtarget.hasStdExtZfhOrZhinx();
   case MVT::f32:
@@ -28124,13 +28724,16 @@ bool RISCVTargetLowering::allowsMisalignedMemoryAccesses(
     return Subtarget.enableUnalignedScalarMem();
   }
 
-  // PULP packed SIMD: v2i16 and v4i8 live in GPRs and are loaded/stored as a
-  // plain 32-bit lw/sw (LOAD/STORE are promoted to i32 above), so they have
-  // exactly the alignment rules of an i32 scalar access, not the RVV
-  // element-alignment rule below. Answering "element aligned is fine" here
+  // PULP packed SIMD: v2i16 and v4i8 (and v2f16 / v2bf16 with Xpulpfvec)
+  // live in GPRs and are loaded/stored as a plain 32-bit lw/sw (LOAD/STORE
+  // are promoted to i32 above), so they have exactly the alignment rules of
+  // an i32 scalar access, not the RVV element-alignment rule below. Answering "element aligned is fine" here
   // made the DAG combiner merge two adjacent i16 (or four i8) copies into one
   // v2i16 (v4i8) access that legalization split back up, forever.
-  if (Subtarget.hasPULPExtV2() && (VT == MVT::v2i16 || VT == MVT::v4i8)) {
+  if (Subtarget.hasPULPExtV2() &&
+      (VT == MVT::v2i16 || VT == MVT::v4i8 ||
+       (VT == MVT::v2f16 && Subtarget.hasPULPV2F16()) ||
+       (VT == MVT::v2bf16 && Subtarget.hasPULPV2BF16()))) {
     if (Fast)
       *Fast = Subtarget.enableUnalignedScalarMem();
     return Subtarget.enableUnalignedScalarMem();
