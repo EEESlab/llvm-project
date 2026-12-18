@@ -82,6 +82,39 @@ void RISCVDAGToDAGISel::PreprocessISelDAG() {
       Result = CurDAG->getNode(Opc, DL, VT, CurDAG->getUNDEF(VT), Src, VL);
       break;
     }
+    case ISD::BUILD_VECTOR: {
+      // PULP Xpulpv2: a constant v2i16 / v4i8 BUILD_VECTOR is one 32-bit
+      // immediate in a GPR, as GAP9 GCC materializes it. Selected as is it
+      // would be pv.pack.h / pv.packhi.b + pv.packlo.b of the elements, each
+      // in its own register: with the constants rebuilt in every block that
+      // uses them (SelectionDAG is per block) and the tied pv.packlo.b not
+      // hoisted by MachineLICM, a loop body pays for them on every iteration
+      // (e.g. the C0..C3 byte selectors of the SQ8 average pooling kernels).
+      MVT VT = N->getSimpleValueType(0);
+      if (!Subtarget->hasPULPExtV2() || (VT != MVT::v2i16 && VT != MVT::v4i8))
+        break;
+      unsigned EltBits = VT.getScalarSizeInBits();
+      uint64_t Bits = 0;
+      bool AllConst = true;
+      for (unsigned I = 0, E = N->getNumOperands(); I != E; ++I) {
+        SDValue Op = N->getOperand(I);
+        if (Op.isUndef())
+          continue;
+        auto *C = dyn_cast<ConstantSDNode>(Op);
+        if (!C) {
+          AllConst = false;
+          break;
+        }
+        Bits |= (C->getZExtValue() & maskTrailingOnes<uint64_t>(EltBits))
+                << (I * EltBits);
+      }
+      if (!AllConst)
+        break;
+      Result = CurDAG->getBitcast(
+          VT, CurDAG->getConstant(SignExtend64<32>(Bits), SDLoc(N),
+                                  Subtarget->getXLenVT()));
+      break;
+    }
     case RISCVISD::SPLAT_VECTOR_SPLIT_I64_VL: {
       // Lower SPLAT_VECTOR_SPLIT_I64 to two scalar stores and a stride 0 vector
       // load. Done after lowering and combining so that we have a chance to
