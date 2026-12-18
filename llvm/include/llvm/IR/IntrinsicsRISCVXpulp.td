@@ -214,9 +214,10 @@ let TargetPrefix = "riscv" in {
                              [IntrNoMem, ImmArg<ArgIndex<1>>, ImmArg<ArgIndex<2>>]>;
   defm clipu_r : PulpBinary32;
 
-  // Task 20/F043: GAP9 GCC accepts an immediate of the mul/mac N/RN and
-  // clip/clipu builtins that becomes constant only after optimisation (a
-  // local variable, a parameter of an inlined function). Clang emits these
+  // Task 20/F043: GAP9 GCC accepts an immediate of the mul/mac N/RN,
+  // clip/clipu and bextract/bextractu builtins that becomes constant only
+  // after optimisation (a local variable, a parameter of an inlined function,
+  // an induction variable of an unrolled loop). Clang emits these
   // variants, with the same operands but no ImmArg, when such an argument is
   // not an integer constant expression. Instruction selection
   // (RISCVISelLowering) turns them into the intrinsics above once the operand
@@ -237,6 +238,8 @@ let TargetPrefix = "riscv" in {
   }
   defm clip : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
   defm clipu : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
+  defm bextract : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
+  defm bextractu : PulpDeferredImm<[llvm_i32_ty, llvm_i32_ty, llvm_i32_ty]>;
 
   // PULP Memory Intrinsics
 
