@@ -73,3 +73,45 @@ define i32 @extractu_32_0(i32 %x) {
   %r = call i32 @llvm.riscv.pulp.bextractu(i32 %x, i32 32, i32 0)
   ret i32 %r
 }
+
+; p.extract[u]r with a constant mask (width-1 in bits 9:5, offset in bits 4:0,
+; the other bits ignored by the instruction) is the immediate form, without
+; the li of the mask.
+declare i32 @llvm.riscv.pulp.bextract.r(i32, i32)
+declare i32 @llvm.riscv.pulp.bextractu.r(i32, i32)
+
+define i32 @bextract_r_const(i32 %x) {
+; CHECK-LABEL: bextract_r_const:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    p.extract a0, a0, 7, 8
+; CHECK-NEXT:    ret
+  %r = call i32 @llvm.riscv.pulp.bextract.r(i32 %x, i32 232) ; (7 << 5) | 8
+  ret i32 %r
+}
+
+define i32 @bextractu_r_const(i32 %x) {
+; CHECK-LABEL: bextractu_r_const:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    p.extractu a0, a0, 7, 24
+; CHECK-NEXT:    ret
+  %r = call i32 @llvm.riscv.pulp.bextractu.r(i32 %x, i32 248) ; (7 << 5) | 24
+  ret i32 %r
+}
+
+define i32 @bextractu_r_const_high_bits(i32 %x) {
+; CHECK-LABEL: bextractu_r_const_high_bits:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    p.extractu a0, a0, 7, 8
+; CHECK-NEXT:    ret
+  %r = call i32 @llvm.riscv.pulp.bextractu.r(i32 %x, i32 1256) ; 1024 | (7 << 5) | 8
+  ret i32 %r
+}
+
+define i32 @bextractu_r_var(i32 %x, i32 %m) {
+; CHECK-LABEL: bextractu_r_var:
+; CHECK:       # %bb.0:
+; CHECK-NEXT:    p.extractur a0, a0, a1
+; CHECK-NEXT:    ret
+  %r = call i32 @llvm.riscv.pulp.bextractu.r(i32 %x, i32 %m)
+  ret i32 %r
+}
