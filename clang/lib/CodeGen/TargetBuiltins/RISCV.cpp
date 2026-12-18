@@ -1098,6 +1098,8 @@ static bool getPulpDeferredImmIntrinsic(unsigned BuiltinID,
     return true;
     PULP_DEFERRED(clip, 1)
     PULP_DEFERRED(clipu, 1)
+    PULP_DEFERRED(bextract, 1)
+    PULP_DEFERRED(bextractu, 1)
     PULP_DEFERRED(mulsN, 2)
     PULP_DEFERRED(muluN, 2)
     PULP_DEFERRED(mulhhsN, 2)

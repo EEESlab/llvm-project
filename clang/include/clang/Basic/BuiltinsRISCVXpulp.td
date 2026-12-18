@@ -119,9 +119,9 @@ def pulp_subuRN : PULPBuiltin<"unsigned int(unsigned int, unsigned int, unsigned
 def pulp_subuRN_r : PULPBuiltin<"unsigned int(int, int, unsigned int)", "xpulpv">;
 def pulp_bclr : PULPBuiltin<"int(int, unsigned _Constant int)", "xpulpv">;
 def pulp_bclr_r : PULPBuiltin<"int(int, unsigned int)", "xpulpv">;
-def pulp_bextract : PULPBuiltin<"int(int, unsigned _Constant int, unsigned _Constant int)", "xpulpv">;
+def pulp_bextract : PULPBuiltin<"int(int, unsigned int, unsigned int)", "xpulpv">;
 def pulp_bextract_r : PULPBuiltin<"int(int, unsigned int)", "xpulpv">;
-def pulp_bextractu : PULPBuiltin<"int(int, unsigned _Constant int, unsigned _Constant int)", "xpulpv">;
+def pulp_bextractu : PULPBuiltin<"int(int, unsigned int, unsigned int)", "xpulpv">;
 def pulp_bextractu_r : PULPBuiltin<"int(int, unsigned int)", "xpulpv">;
 def pulp_binsert : PULPBuiltin<"int(int, unsigned _Constant int, int, unsigned _Constant int, unsigned _Constant int)", "xpulpv">;
 def pulp_binsert_r : PULPBuiltin<"int(int, int, unsigned int)", "xpulpv">;

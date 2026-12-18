@@ -5,13 +5,13 @@
 // RUN: %clang_cc1 -triple riscv32 -target-feature +xpulpv \
 // RUN:     -DSEMA -fsyntax-only -verify %s
 
-// Guards 20/F043: like GAP9 GCC, an immediate of the mul/mac N/RN and
-// clip/clipu builtins may be a value that becomes constant only after
-// optimisation (a local variable, a parameter of an inlined function). If
+// Guards 20/F043: like GAP9 GCC, an immediate of the mul/mac N/RN, clip/clipu
+// and bextract/bextractu builtins may be a value that becomes constant only
+// after optimisation (a local variable, a parameter of an inlined function). If
 // every immediate is an integer constant expression clang emits the normal
-// intrinsic with the constants (and Sema still checks their range);
-// otherwise it emits llvm.riscv.pulp.<op>.deferred and leaves the check to
-// instruction selection.
+// intrinsic with the constants (and Sema still checks their range); otherwise
+// it emits llvm.riscv.pulp.<op>.deferred and leaves the check to instruction
+// selection.
 
 #ifdef SEMA
 int test_sema(int x, int y, int acc, int n, int lo, int hi) {
@@ -19,6 +19,9 @@ int test_sema(int x, int y, int acc, int n, int lo, int hi) {
   r += __builtin_pulp_mulsN(x, y, n);           // accepted: checked after optimisation
   r += __builtin_pulp_macuRN(x, y, acc, n, n);  // accepted
   r += __builtin_pulp_clip(x, lo, hi);          // accepted
+  r += __builtin_pulp_bextractu(x, 8, n);       // accepted
+  r += __builtin_pulp_bextract(x, n, lo);       // accepted
+  r += __builtin_pulp_bextract(x, 0, 8); // expected-error {{argument value 0 is outside the valid range [1, 32]}}
   r += __builtin_pulp_mulsN(x, y, 32); // expected-error {{argument value 32 is outside the valid range [0, 31]}}
   r += __builtin_pulp_mulsRN(x, y, 3, 3); // expected-error {{argument value 3 is outside the valid range [4, 4]}}
   return r;
@@ -72,4 +75,21 @@ int test_clip_var(int x, int b) { return __builtin_pulp_clip(x, -b - 1, b); }
 // CHECK-NEXT:    ret i32 [[TMP0]]
 //
 int test_clipu_literal(int x) { return __builtin_pulp_clipu(x, 0, 255); }
+
+// CHECK-LABEL: define dso_local i32 @test_bextractu_var(
+// CHECK-SAME: i32 noundef [[X:%.*]], i32 noundef [[K:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[MUL:%.*]] = mul nsw i32 8, [[K]]
+// CHECK-NEXT:    [[TMP0:%.*]] = call i32 @llvm.riscv.pulp.bextractu.deferred(i32 [[X]], i32 8, i32 [[MUL]])
+// CHECK-NEXT:    ret i32 [[TMP0]]
+//
+int test_bextractu_var(int x, int k) { return __builtin_pulp_bextractu(x, 8, 8 * k); }
+
+// CHECK-LABEL: define dso_local i32 @test_bextract_literal(
+// CHECK-SAME: i32 noundef [[X:%.*]]) #[[ATTR0]] {
+// CHECK-NEXT:  [[ENTRY:.*:]]
+// CHECK-NEXT:    [[TMP0:%.*]] = call i32 @llvm.riscv.pulp.bextract(i32 [[X]], i32 8, i32 16)
+// CHECK-NEXT:    ret i32 [[TMP0]]
+//
+int test_bextract_literal(int x) { return __builtin_pulp_bextract(x, 8, 16); }
 #endif
