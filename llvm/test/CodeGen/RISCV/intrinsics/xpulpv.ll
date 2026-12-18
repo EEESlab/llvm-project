@@ -818,8 +818,7 @@ define i32 @test_llvm_riscv_pulp_bextract_r() {
 ; CHECK:       # %bb.0:
 ; CHECK-NEXT:    lui a0, 1048560
 ; CHECK-NEXT:    addi a0, a0, 512
-; CHECK-NEXT:    li a1, 136
-; CHECK-NEXT:    p.extractr a0, a0, a1
+; CHECK-NEXT:    p.extract a0, a0, 4, 8
 ; CHECK-NEXT:    ret
   %1 = call i32 @llvm.riscv.pulp.bextract.r(i32 -65024, i32 136)
   ret i32 %1
@@ -843,8 +842,7 @@ define i32 @test_llvm_riscv_pulp_bextractu_r() {
 ; CHECK:       # %bb.0:
 ; CHECK-NEXT:    lui a0, 16
 ; CHECK-NEXT:    addi a0, a0, -512
-; CHECK-NEXT:    li a1, 136
-; CHECK-NEXT:    p.extractur a0, a0, a1
+; CHECK-NEXT:    p.extractu a0, a0, 4, 8
 ; CHECK-NEXT:    ret
   %1 = call i32 @llvm.riscv.pulp.bextractu.r(i32 65024, i32 136)
   ret i32 %1

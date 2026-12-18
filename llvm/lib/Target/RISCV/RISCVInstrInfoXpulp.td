@@ -112,6 +112,17 @@ def bitFieldWidth       : TImmLeaf<XLenVT, [{ return Imm >= 1 && Imm <= 32; }]>;
 // Operand and SDNode transformation definitions.
 //===----------------------------------------------------------------------===//
 
+// Fields of the mask of p.extract[u]r (width-1 in bits 9:5, offset in bits
+// 4:0), as the immediates of p.extract[u].
+def extInsMaskWidthMinus1 : SDNodeXForm<imm, [{
+  return CurDAG->getTargetConstant((N->getZExtValue() >> 5) & 0x1f, SDLoc(N),
+                                   N->getValueType(0));
+}]>;
+def extInsMaskOffset : SDNodeXForm<imm, [{
+  return CurDAG->getTargetConstant(N->getZExtValue() & 0x1f, SDLoc(N),
+                                   N->getValueType(0));
+}]>;
+
 def trailing1sPlus1_pulp : SDNodeXForm<imm, [{
   return CurDAG->getTargetConstant(
                           countr_one<uint32_t>(N->getSExtValue()) + 1,
@@ -2049,6 +2060,18 @@ def : PatGprGpr<int_riscv_pulp_bextract_r, P_EXTRACTR>;
 def : Pat<(int_riscv_pulp_bextractu (i32 GPR:$rs1), bitFieldWidth:$size, tuimm5:$shift),
           (P_EXTRACTU (i32 GPR:$rs1), (minus1 imm:$size), tuimm5:$shift)>;
 def : PatGprGpr<int_riscv_pulp_bextractu_r, P_EXTRACTUR>;
+
+// p.extract[u]r with a constant mask (e.g. ExtInsMaskFast(size, off) with
+// constants, or an offset made constant by loop unrolling) is the immediate
+// form: the instruction reads width-1 from rs2[9:5] and the offset from
+// rs2[4:0] and ignores the other bits, so the fields of the constant are the
+// immediates, without the li of the mask.
+def : Pat<(int_riscv_pulp_bextract_r (i32 GPR:$rs1), (i32 imm:$mask)),
+          (P_EXTRACT (i32 GPR:$rs1), (extInsMaskWidthMinus1 imm:$mask),
+                     (extInsMaskOffset imm:$mask))>;
+def : Pat<(int_riscv_pulp_bextractu_r (i32 GPR:$rs1), (i32 imm:$mask)),
+          (P_EXTRACTU (i32 GPR:$rs1), (extInsMaskWidthMinus1 imm:$mask),
+                      (extInsMaskOffset imm:$mask))>;
 
 def : Pat<(int_riscv_pulp_binsert (i32 GPR:$rd), shiftedFlippedMask,
                                   (i32 GPR:$rs1), shiftedMask:$srcMask, tuimm5:$shift),
