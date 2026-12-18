@@ -636,6 +636,8 @@ static unsigned getPulpDeferredImmArgStart(unsigned BuiltinID) {
     return 0;
   case RISCV::BI__builtin_pulp_clip:
   case RISCV::BI__builtin_pulp_clipu:
+  case RISCV::BI__builtin_pulp_bextract:
+  case RISCV::BI__builtin_pulp_bextractu:
     return 1;
   case RISCV::BI__builtin_pulp_mulsN:
   case RISCV::BI__builtin_pulp_muluN:
@@ -806,9 +808,11 @@ bool SemaRISCV::CheckBuiltinFunctionCall(const TargetInfo &TI,
     return SemaRef.BuiltinConstantArgRange(TheCall, 2, 0, 3);
   }
   // PULP (20/F043): GAP9 GCC checks the normalisation/rounding immediates of
-  // __builtin_pulp_{mul,mac}{s,u,hhs,hhu}[R]N and the clip/clipu bounds only
-  // after optimisation, so it accepts e.g. `int n = 10; mulsN(x, y, n)` or a
-  // bound that inlining makes constant, and rejects a true run-time value.
+  // __builtin_pulp_{mul,mac}{s,u,hhs,hhu}[R]N, the clip/clipu bounds and the
+  // bextract/bextractu size and offset only after optimisation, so it accepts
+  // e.g. `int n = 10; mulsN(x, y, n)`, a bound that inlining makes constant or
+  // an offset that loop unrolling makes constant (`bextractu(x, 8, 8*k)` in a
+  // loop over k), and rejects a true run-time value.
   // When every such argument is an integer constant expression the checks
   // below run unchanged. Otherwise they are left to the back end
   // (RISCVISelLowering, llvm.riscv.pulp.*.deferred), which applies the same
