@@ -156,6 +156,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   initializePULPExpandPseudoPass(*PR);
   initializePULPHardwareLoopsPass(*PR);
   initializePULPFixupHwLoopsPass(*PR);
+  initializePULPElwHazardPass(*PR);
 }
 
 static Reloc::Model getEffectiveRelocModel(const Triple &TT,
@@ -609,6 +610,8 @@ void RISCVPassConfig::addPreEmitPass2() {
   }
   addPass(createRISCVExpandPseudoPass());
 
+  // el1 Ri5ky: a p.elw right after a load deadlocks (PULPElwHazard.cpp).
+  addPass(createPULPElwHazard());
   addPass(createPULPFixupHwLoops());
 
   // Schedule the expansion of AMOs at the last possible moment, avoiding the
