@@ -782,13 +782,24 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
         // Figure out which MBB that is the last one in the loop.
         MachineBasicBlock *LastMBB = MII->getOperand(0).getMBB();
 
+        // The last instruction the loop emits. Debug and other meta
+        // instructions are skipped, so that the code does not depend on -g.
+        MachineInstr *LastEmitted = nullptr;
+        for (auto I = LastMBB->getFirstTerminator(); I != LastMBB->begin();) {
+          --I;
+          if (!I->isMetaInstruction()) {
+            LastEmitted = &*I;
+            break;
+          }
+        }
+
         // The latch can be left without any non-branch instruction once
         // fixupLoopLatch removed its compare-and-branch (for example a loop
         // whose counter update was folded into a post-increment load in the
         // header). The loop end must still label an instruction of the loop:
         // put a NOP there, as for inline asm below, instead of stepping
         // before the start of the block.
-        if (LastMBB->getFirstTerminator() == LastMBB->begin()) {
+        if (LastEmitted == nullptr) {
           DebugLoc DL = MII->getDebugLoc();
           BuildMI(*LastMBB, LastMBB->getFirstTerminator(), DL,
                   RII->get(RISCV::ADDI), RISCV::X0).addReg(RISCV::X0)
@@ -802,7 +813,7 @@ bool PULPFixupHwLoops::fixupLoopInstrs(MachineFunction &MF) {
 
         // Inline ASM can contain multiple instructions, causing the loop to end
         // too early. Work around this by inserting a NOP at the end.
-        if (instrToMove->isInlineAsm()) {
+        if (LastEmitted != nullptr && LastEmitted->isInlineAsm()) {
           DebugLoc DL = instrToMove->getDebugLoc();
           BuildMI(*LastMBB, LastMBB->getFirstTerminator(), DL,
                   RII->get(RISCV::ADDI), RISCV::X0).addReg(RISCV::X0)
