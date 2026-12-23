@@ -33,6 +33,7 @@ add_public_tablegen_target(RISCVCommonTableGen)
 add_llvm_target(RISCVCodeGen
   PULP/PULPHardwareLoops.cpp
   PULP/PULPFixupHwLoops.cpp
+  PULP/PULPElwHazard.cpp
   RISCVAsmPrinter.cpp
   RISCVCallingConv.cpp
   RISCVCodeGenPrepare.cpp
